@@ -552,6 +552,7 @@ impl Default for AssetCatalog {
             .with_proxy("IBIT", "BTC-USD", "BTC-USD")
             .with_proxy("ETHB", "ETH-USD", "ETH-USD")
             // Pre-inception store-only index stitches
+            .with_index_backfill("CAOS", "IDX-AVOLX", "AVOLX", 0.0)
             .with_index_backfill("CLSE", "IDX-MARNX", "MARNX", 0.0)
             .with_index_backfill("AVUV", "IDX-KF-USSV", "Ken French US Small Value", 25.0)
             .with_index_backfill("AVDV", "IDX-KF-INTLSV", "Ken French Intl Small Value", 36.0)
@@ -620,8 +621,13 @@ mod tests {
             catalog.resolve_price_source("AVUV").stored_index_symbol(),
             Some("IDX-KF-USSV")
         );
+        assert_eq!(
+            catalog.resolve_price_source("CAOS").stored_index_symbol(),
+            Some("IDX-AVOLX")
+        );
         assert_eq!(catalog.benchmarks().len(), BENCHMARKS.len());
         assert_eq!(catalog.resolve_expense_ratio("VTI", None), Some(0.03));
+        assert_eq!(catalog.resolve_expense_ratio("CAOS", None), Some(0.63));
     }
 
     #[test]

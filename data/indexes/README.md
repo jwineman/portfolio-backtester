@@ -25,6 +25,7 @@ Optional local directory for daily historical index datasets used to extend back
 | `IDX-KF-INTLSV` | `Developed_ex_US_6_Portfolios_ME_BE-ME_Daily.csv` (`SMALL HiBM`) | `AVDV` | [Kenneth French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/Developed_ex_US_6_Portfolios_ME_BE-ME_Daily_CSV.zip) (daily 1990+) |
 | `IDX-KF-USMOM` | `10_Portfolios_Prior_12_2_Daily.csv` (`Hi PRIOR`) | `SPMO` | [Kenneth French Data Library](https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/10_Portfolios_Prior_12_2_Daily_CSV.zip) (daily 1926+) |
 | `IDX-MARNX` | `marnx.csv` | `CLSE` | Daily adjusted NAV CSV for MARNX (`2009-12-29` → `2022-02-22`) |
+| `IDX-AVOLX` | `avolx.csv` | `CAOS` | Daily adjusted NAV CSV for AVOLX (`2013-08-22` → `2023-03-03`) |
 
 ## Adding a new index connection
 
