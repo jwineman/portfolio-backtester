@@ -39,6 +39,12 @@ export const BUILT_IN_STORED_INDEXES: readonly BuiltInStoredIndex[] = [
     linkedEtfs: ['CLSE'],
   },
   {
+    symbol: 'IDX-AVOLX',
+    label: 'AVOLX',
+    description: 'Arin Large Cap Theta (CAOS) predecessor mutual fund NAV',
+    linkedEtfs: ['CAOS'],
+  },
+  {
     symbol: 'IDX-KF-USSV',
     label: 'Ken French US Small Value',
     description: 'Kenneth French US Small Value daily total-return index',
@@ -136,6 +142,13 @@ export const DEFAULT_PRICE_FEEDS: Readonly<Record<string, PriceFeedRule>> = {
   GLDM: { kind: 'proxy', source_symbol: 'GLD' },
   IBIT: { kind: 'proxy', source_symbol: 'BTC-USD' },
   ETHB: { kind: 'proxy', source_symbol: 'ETH-USD' },
+  CAOS: {
+    kind: 'stitch',
+    source: { kind: 'stored_index', symbol: 'IDX-AVOLX' },
+    label: 'AVOLX',
+    fee_drag_bps: 0,
+    boundary: { kind: 'live_inception' },
+  },
   CLSE: {
     kind: 'stitch',
     source: { kind: 'stored_index', symbol: 'IDX-MARNX' },

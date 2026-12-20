@@ -304,4 +304,15 @@ describe('priceFeed domain & DefiLlama ticker normalization', () => {
     const capped = sanitizePriceFeedOverrides(manyPortfolios);
     expect(Object.keys(capped).length).toBe(MAX_USER_PORTFOLIO_BACKFILLS);
   });
+
+  it('includes built-in CAOS -> IDX-AVOLX pre-inception backfill matching backend defaults', () => {
+    expect(BUILT_IN_STORED_INDEXES.some((idx) => idx.symbol === 'IDX-AVOLX')).toBe(true);
+    expect(DEFAULT_PRICE_FEEDS.CAOS).toEqual({
+      kind: 'stitch',
+      source: { kind: 'stored_index', symbol: 'IDX-AVOLX' },
+      label: 'AVOLX',
+      fee_drag_bps: 0,
+      boundary: { kind: 'live_inception' },
+    });
+  });
 });

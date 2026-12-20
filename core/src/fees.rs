@@ -50,6 +50,7 @@ pub const DEFAULT_ETF_EXPENSE_RATIOS: &[(&str, f64)] = &[
     ("AVUV", 0.25),
     ("AVDV", 0.36),
     ("GLDM", 0.10),
+    ("CAOS", 0.63),
     ("CLSE", 1.52),
     ("IBIT", 0.25),
     ("ETHB", 0.25),

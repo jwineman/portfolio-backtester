@@ -46,6 +46,20 @@
       "optional": true,
       "linkedEtfs": ["CLSE"],
       "notes": "Daily adjusted NAV for MARNX (2009-12-30 to 2022-02-22) from Tiingo (already net of fees; 0 bps drag applied)."
+    },
+    {
+      "symbol": "IDX-AVOLX",
+      "name": "Arin Large Cap Theta Fund (CAOS Predecessor Mutual Fund NAV)",
+      "file": "avolx.csv",
+      "format": "generic_csv",
+      "dateColumn": "date",
+      "valueColumn": "close",
+      "adjCloseColumn": "adjClose",
+      "valueKind": "level",
+      "minDate": "2013-08-22",
+      "optional": true,
+      "linkedEtfs": ["CAOS"],
+      "notes": "Daily adjusted NAV for AVOLX (2013-08-22 to 2023-03-03) from Tiingo (already net of fees; 0 bps drag applied)."
     }
   ]
 }
