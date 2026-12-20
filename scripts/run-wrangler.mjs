@@ -6,6 +6,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import path from 'node:path';
 import { resolveWranglerCommand } from './kv-utils.mjs';
 import { prepareWranglerConfig, ROOT_DIR } from './wrangler-env.mjs';
 
@@ -28,7 +29,12 @@ try {
 }
 
 const { cmd, prefix } = resolveWranglerCommand();
-const finalArgs = [...prefix, ...args, '--config', prepared.configPath];
+const hasPersistTo = args.some((a) => a === '--persist-to' || a.startsWith('--persist-to='));
+const persistArgs =
+  subcommand === 'dev' && !hasPersistTo
+    ? ['--persist-to', path.join(ROOT_DIR, '.wrangler', 'state')]
+    : [];
+const finalArgs = [...prefix, ...args, ...persistArgs, '--config', prepared.configPath];
 
 const child = spawn(cmd, finalArgs, { cwd: ROOT_DIR, stdio: 'inherit' });
 
