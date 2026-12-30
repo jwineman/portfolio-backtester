@@ -35,7 +35,7 @@ interface EquityTooltipProps {
   rebalanceEventByDate?: ReadonlyMap<string, RebalanceEvent>;
 }
 
-function EquityTooltip({
+export function EquityTooltip({
   active,
   payload,
   label,
@@ -46,6 +46,10 @@ function EquityTooltip({
   const point = payload[0]?.payload;
   const dateKey = String(label ?? '');
   const matchedEvent = rebalanceEventByDate?.get(dateKey);
+  const netInvested =
+    typeof point?.__net_invested === 'number' && Number.isFinite(point.__net_invested)
+      ? point.__net_invested
+      : undefined;
   const sorted = [...payload]
     .filter((p) => typeof p.value === 'number')
     .sort((a, b) => Number(b.value) - Number(a.value));
@@ -67,7 +71,11 @@ function EquityTooltip({
       <div className="space-y-1.5">
         {sorted.map((entry) => {
           const val = Number(entry.value);
-          const ret = val / initialCapital - 1;
+          const isNetInvested = entry.dataKey === '__net_invested';
+          const dcaDelta = isNetInvested ? val - initialCapital : 0;
+          const costBasis =
+            netInvested !== undefined && netInvested > 0 ? netInvested : initialCapital;
+          const ret = val / costBasis - 1;
           return (
             <div
               key={String(entry.dataKey)}
@@ -82,9 +90,19 @@ function EquityTooltip({
               </span>
               <span className="tabular-nums font-mono font-medium text-slate-100">
                 {formatCurrency(val, 0)}{' '}
-                <span className={ret >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                  ({formatPct(ret, 1, true)})
-                </span>
+                {isNetInvested ? (
+                  <span className="text-slate-400">
+                    (
+                    {Math.abs(dcaDelta) < 0.5
+                      ? '$0'
+                      : `${dcaDelta > 0 ? '+' : ''}${formatCurrency(dcaDelta, 0)}`}{' '}
+                    DCA)
+                  </span>
+                ) : (
+                  <span className={ret >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                    ({formatPct(ret, 1, true)})
+                  </span>
+                )}
               </span>
             </div>
           );
