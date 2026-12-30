@@ -315,3 +315,91 @@ export function computeMoneyWeightedMetricsFromDcaPoints(
     drawdowns,
   };
 }
+
+export interface MirroredDcaPoint {
+  dcaValue: number;
+  netInvested: number;
+}
+
+export interface NetInvestedPoint {
+  date: string;
+  net_invested: number;
+}
+
+/**
+ * Rebases a backtest's cumulative `net_invested` series onto `[startDate, endDate]` so the window
+ * begins at `initialCapital` while preserving every subsequent cashflow delta verbatim.
+ */
+export function rebaseDcaScheduleToWindow(
+  anchorPoints: ReadonlyArray<{ readonly date: string; readonly net_invested?: number }>,
+  startDate: string,
+  endDate: string,
+  initialCapital: number
+): NetInvestedPoint[] {
+  const inWindow: NetInvestedPoint[] = [];
+  for (const pt of anchorPoints) {
+    if (
+      pt.date >= startDate &&
+      pt.date <= endDate &&
+      typeof pt.net_invested === 'number' &&
+      Number.isFinite(pt.net_invested)
+    ) {
+      inWindow.push({ date: pt.date, net_invested: pt.net_invested });
+    }
+  }
+  if (inWindow.length === 0) return [];
+  const offset = initialCapital - inWindow[0].net_invested;
+  if (Math.abs(offset) <= 1e-9) return inWindow;
+  return inWindow.map((pt) => ({ date: pt.date, net_invested: pt.net_invested + offset }));
+}
+
+/**
+ * Replays a cumulative `net_invested` cashflow schedule onto a numeric value series across
+ * chronologically sorted dates, folding non-trading-day cashflows (e.g. crypto weekends) into
+ * the next available trading day.
+ */
+export function simulateMirroredDcaSeries(
+  series: ReadonlyArray<{ readonly date: string; readonly value?: number }>,
+  netSchedule: ReadonlyArray<NetInvestedPoint>
+): Map<string, MirroredDcaPoint> {
+  const out = new Map<string, MirroredDcaPoint>();
+  if (netSchedule.length === 0) return out;
+
+  const startDate = netSchedule[0].date;
+  const startNet = netSchedule[0].net_invested;
+  let netIdx = 0;
+  let latestNet: number | undefined;
+  let prevRaw: number | undefined;
+  let prevDca = 0;
+  let prevAppliedNet = 0;
+
+  for (const pt of series) {
+    while (netIdx < netSchedule.length && netSchedule[netIdx].date <= pt.date) {
+      latestNet = netSchedule[netIdx].net_invested;
+      netIdx += 1;
+    }
+
+    if (pt.date < startDate) continue;
+    const rawVal = pt.value;
+    if (typeof rawVal !== 'number' || !Number.isFinite(rawVal) || rawVal <= 0) continue;
+
+    if (prevRaw === undefined) {
+      const startVal = latestNet ?? startNet;
+      prevRaw = rawVal;
+      prevDca = startVal;
+      prevAppliedNet = startVal;
+      out.set(pt.date, { dcaValue: startVal, netInvested: startVal });
+      continue;
+    }
+
+    const grown = prevDca * (rawVal / prevRaw);
+    const periodCf = latestNet !== undefined ? latestNet - prevAppliedNet : 0;
+    const dcaVal = Math.max(0, grown + periodCf);
+    prevRaw = rawVal;
+    prevDca = dcaVal;
+    prevAppliedNet = latestNet ?? prevAppliedNet;
+    out.set(pt.date, { dcaValue: dcaVal, netInvested: prevAppliedNet });
+  }
+
+  return out;
+}

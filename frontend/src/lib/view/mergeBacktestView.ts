@@ -4,6 +4,7 @@ import type {
   BenchmarksResponse,
   ChartPoint,
   CommonBacktestView,
+  DcaSummary,
   PerformanceMetrics,
   SeriesEntry,
   StrategyTelemetryPoint,
@@ -25,6 +26,9 @@ import {
   calendarYearsBetween,
   computeMetricsFromValues,
   computeMoneyWeightedMetricsFromDcaPoints,
+  rebaseDcaScheduleToWindow,
+  simulateMirroredDcaSeries,
+  type MirroredDcaPoint,
 } from './quantMetrics';
 
 /**
@@ -539,6 +543,72 @@ export function mergeBacktestsIntoView(
   const windowChanged =
     activeStart !== baseView.start_date || activeEnd !== baseView.end_date;
 
+  // Anchor chart capital and mirrored benchmark DCA cashflows to the selected visible backtest
+  // (falling back to the first visible custom backtest so inspecting a benchmark doesn't snap
+  // the chart back to $10k).
+  const anchorBacktest =
+    (options.selectedKey
+      ? hydrated.find((item) => item.key === options.selectedKey && !hidden[item.key])
+      : undefined) ?? hydrated.find((item) => !hidden[item.key]);
+  const targetInitialCapital = anchorBacktest?.bt.initial_capital ?? baseView.initial_capital;
+  const anchorHasDca =
+    useMoneyWeighted &&
+    Boolean(
+      anchorBacktest?.snap.points.some(
+        (pt) => typeof pt.net_invested === 'number' && Number.isFinite(pt.net_invested)
+      )
+    );
+
+  // Scope the anchor backtest's DCA cashflow schedule to the active window so zoomed ranges
+  // (e.g. 1Y / YTD / custom dates) start at `targetInitialCapital` instead of accumulating years
+  // of prior contributions before the visible window starts.
+  const anchorWindowSchedule =
+    anchorHasDca && anchorBacktest
+      ? rebaseDcaScheduleToWindow(
+          anchorBacktest.snap.points,
+          activeStart,
+          activeEnd,
+          targetInitialCapital
+        )
+      : [];
+
+  const replayedBacktestDca = new Map<string, Map<string, MirroredDcaPoint>>();
+  if (useMoneyWeighted) {
+    for (const { key, snap } of hydrated) {
+      const byDate = backtestPointMaps.get(key);
+      if (!byDate) continue;
+      const isSliced = activeStart > snap.start_date || activeEnd < snap.end_date;
+      if (!isSliced) continue;
+      const schedule = rebaseDcaScheduleToWindow(
+        snap.points,
+        activeStart,
+        activeEnd,
+        targetInitialCapital
+      );
+      if (schedule.length === 0) continue;
+      const replayed = simulateMirroredDcaSeries(
+        activeSeries.map((pt) => ({ date: pt.date, value: byDate.get(pt.date)?.value })),
+        schedule
+      );
+      if (replayed.size > 0) {
+        replayedBacktestDca.set(key, replayed);
+      }
+    }
+  }
+
+  const mirroredBenchmarkDca = new Map<string, Map<string, MirroredDcaPoint>>();
+  if (anchorWindowSchedule.length > 0) {
+    for (const bench of baseView.entries) {
+      const mirrored = simulateMirroredDcaSeries(
+        activeSeries.map((pt) => ({ date: pt.date, value: pt.benchmarks?.[bench.ticker] })),
+        anchorWindowSchedule
+      );
+      if (mirrored.size > 0) {
+        mirroredBenchmarkDca.set(bench.ticker, mirrored);
+      }
+    }
+  }
+
   const builtInScales = new Map<string, number>();
   const rebasedBuiltInMetrics = new Map<
     string,
@@ -549,6 +619,10 @@ export function mergeBacktestsIntoView(
     const rawValues: number[] = [];
     const rfPcts: Array<number | undefined> = [];
     const divYields: Array<number | undefined> = [];
+    const dcaValues: number[] = [];
+    const netInvestedValues: Array<number | undefined> = [];
+    const mirrored = mirroredBenchmarkDca.get(bench.ticker);
+    let allHaveDca = Boolean(mirrored);
     for (const pt of activeSeries) {
       const raw = pt.benchmarks?.[bench.ticker];
       if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
@@ -556,23 +630,41 @@ export function mergeBacktestsIntoView(
         rawValues.push(raw);
         rfPcts.push(pt.rf_pct);
         divYields.push(pt.benchmark_divs?.[bench.ticker]);
+        const dcaPt = mirrored?.get(pt.date);
+        if (dcaPt) {
+          dcaValues.push(dcaPt.dcaValue);
+          netInvestedValues.push(dcaPt.netInvested);
+        } else {
+          allHaveDca = false;
+        }
       }
     }
     const benchNeedsRebase =
       dates.length >= 2 &&
       (dates[0] !== bench.start_date || dates[dates.length - 1] !== bench.end_date);
-    const scale = benchNeedsRebase && rawValues[0] > 0 ? baseView.initial_capital / rawValues[0] : 1;
+    const scale = rawValues.length > 0 && rawValues[0] > 0 ? targetInitialCapital / rawValues[0] : 1;
     builtInScales.set(bench.ticker, scale);
 
-    if (benchNeedsRebase) {
+    if (dates.length >= 2 && (benchNeedsRebase || (allHaveDca && dcaValues.length === dates.length))) {
       const values = rawValues.map((v) => v * scale);
-      const computed = computeMetricsFromValues(
-        dates,
-        values,
-        baseView.risk_free_rate_pct,
-        rfPcts,
-        divYields
-      );
+      const computed =
+        allHaveDca && dcaValues.length === dates.length
+          ? computeMoneyWeightedMetricsFromDcaPoints(
+              dates,
+              values,
+              dcaValues,
+              netInvestedValues,
+              baseView.risk_free_rate_pct,
+              rfPcts,
+              divYields
+            )
+          : computeMetricsFromValues(
+              dates,
+              values,
+              baseView.risk_free_rate_pct,
+              rfPcts,
+              divYields
+            );
       if (computed) {
         const ddByDate = new Map<string, number>();
         for (let i = 0; i < dates.length; i++) {
@@ -601,7 +693,7 @@ export function mergeBacktestsIntoView(
         }
       }
     }
-    backtestScales.set(key, firstVal ? baseView.initial_capital / firstVal : 1);
+    backtestScales.set(key, firstVal ? targetInitialCapital / firstVal : 1);
   }
 
   const rebasedBacktestMetrics = new Map<
@@ -612,6 +704,7 @@ export function mergeBacktestsIntoView(
     const byDate = backtestPointMaps.get(key);
     if (!byDate) continue;
     const scale = backtestScales.get(key) ?? 1;
+    const replayedDca = replayedBacktestDca.get(key);
     const dates: string[] = [];
     const values: number[] = [];
     const dcaValues: number[] = [];
@@ -626,7 +719,11 @@ export function mergeBacktestsIntoView(
         values.push(hit.value * scale);
         rfPcts.push(hit.rf_pct ?? pt.rf_pct);
         divYields.push(hit.div_yield);
-        if (typeof hit.dca_value === 'number' && Number.isFinite(hit.dca_value)) {
+        const replayedPt = replayedDca?.get(pt.date);
+        if (replayedPt) {
+          dcaValues.push(replayedPt.dcaValue);
+          netInvestedValues.push(replayedPt.netInvested);
+        } else if (typeof hit.dca_value === 'number' && Number.isFinite(hit.dca_value)) {
           dcaValues.push(hit.dca_value);
           netInvestedValues.push(hit.net_invested);
         } else {
@@ -678,6 +775,22 @@ export function mergeBacktestsIntoView(
       nextBenchmarks[key] = rawVal * scale;
       const rebasedDd = rebasedBuiltInMetrics.get(key)?.ddByDate.get(chartPt.date);
       nextBenchmarkDds[key] = rebasedDd ?? chartPt.benchmark_dds?.[key] ?? 0;
+      const mirroredPt = mirroredBenchmarkDca.get(key)?.get(chartPt.date);
+      if (mirroredPt) {
+        nextBenchmarksDca[key] = mirroredPt.dcaValue;
+      }
+    }
+
+    if (anchorHasDca && anchorBacktest) {
+      const replayedAnchorPt = replayedBacktestDca.get(anchorBacktest.key)?.get(chartPt.date);
+      if (replayedAnchorPt) {
+        nextNetInvested = replayedAnchorPt.netInvested;
+      } else {
+        const anchorHit = backtestPointMaps.get(anchorBacktest.key)?.get(chartPt.date);
+        if (typeof anchorHit?.net_invested === 'number') {
+          nextNetInvested = anchorHit.net_invested;
+        }
+      }
     }
 
     for (const { key } of hydrated) {
@@ -688,7 +801,10 @@ export function mergeBacktestsIntoView(
       const rebasedDd = rebasedBacktestMetrics.get(key)?.ddByDate.get(chartPt.date);
       const dcaDd = useMoneyWeighted && !rebasedDd ? hit.dca_dd : undefined;
       nextBenchmarkDds[key] = typeof dcaDd === 'number' ? dcaDd : (rebasedDd ?? hit.dd);
-      if (typeof hit.dca_value === 'number') {
+      const replayedPt = replayedBacktestDca.get(key)?.get(chartPt.date);
+      if (replayedPt) {
+        nextBenchmarksDca[key] = replayedPt.dcaValue;
+      } else if (typeof hit.dca_value === 'number') {
         nextBenchmarksDca[key] = hit.dca_value;
       }
       if (
@@ -715,6 +831,12 @@ export function mergeBacktestsIntoView(
     const bEnd = rebased?.end ?? snap.end_date;
     const moneyWeighted =
       useMoneyWeighted && !rebased ? snap.dca_summary?.money_weighted_metrics : undefined;
+    const scale = backtestScales.get(key) ?? 1;
+    const baseMetrics = moneyWeighted ?? rebased?.metrics ?? snap.metrics;
+    const resolvedMetrics =
+      !moneyWeighted && !rebased && Math.abs(scale - 1) > 1e-9
+        ? { ...baseMetrics, final_value: baseMetrics.final_value * scale }
+        : baseMetrics;
     const filteredEvents = rebased
       ? snap.rebalance_events.filter((e) => e.date >= bStart && e.date <= bEnd)
       : snap.rebalance_events;
@@ -749,7 +871,7 @@ export function mergeBacktestsIntoView(
       end_date: bEnd,
       same_window: bStart === activeStart && bEnd === activeEnd,
       expense_ratio_pct: snap.expense_ratio_pct,
-      metrics: moneyWeighted ?? rebased?.metrics ?? snap.metrics,
+      metrics: resolvedMetrics,
       allocations: snap.allocations,
       rebalance_count: rebased ? filteredEvents.length : snap.rebalance_count,
       rebalance_events: filteredEvents,
@@ -771,9 +893,13 @@ export function mergeBacktestsIntoView(
   const updatedBuiltIns: SeriesEntry[] = baseView.entries.map((entry) => {
     const rebased = rebasedBuiltInMetrics.get(entry.ticker);
     if (!rebased) {
+      const scale = builtInScales.get(entry.ticker) ?? 1;
       return {
         ...entry,
         same_window: entry.start_date === activeStart && entry.end_date === activeEnd,
+        ...(Math.abs(scale - 1) > 1e-9
+          ? { metrics: { ...entry.metrics, final_value: entry.metrics.final_value * scale } }
+          : {}),
       };
     }
     return {
@@ -788,14 +914,54 @@ export function mergeBacktestsIntoView(
   const allEntries: SeriesEntry[] = [...customBacktests, ...updatedBuiltIns];
   const displaySeries = carryForwardClosedDays(mergedSeries, allEntries);
 
+  let windowDcaSummary: DcaSummary | undefined;
+  if (anchorHasDca && anchorBacktest) {
+    const anchorReplayed = replayedBacktestDca.get(anchorBacktest.key);
+    const anchorRebased = rebasedBacktestMetrics.get(anchorBacktest.key);
+    if (anchorReplayed && anchorWindowSchedule.length > 0) {
+      let totalContributed = 0;
+      let totalWithdrawn = 0;
+      for (let i = 1; i < anchorWindowSchedule.length; i++) {
+        const cf =
+          anchorWindowSchedule[i].net_invested - anchorWindowSchedule[i - 1].net_invested;
+        if (cf > 1e-9) totalContributed += cf;
+        else if (cf < -1e-9) totalWithdrawn += -cf;
+      }
+      const replayedValues = Array.from(anchorReplayed.values());
+      const lastReplayed = replayedValues[replayedValues.length - 1];
+      const netInvested = lastReplayed.netInvested;
+      const endingValue = lastReplayed.dcaValue;
+      const benchmarkEndingValues: Record<string, number> = {};
+      for (const [ticker, mirrored] of mirroredBenchmarkDca) {
+        const vals = Array.from(mirrored.values());
+        if (vals.length > 0) {
+          benchmarkEndingValues[ticker] = vals[vals.length - 1].dcaValue;
+        }
+      }
+      windowDcaSummary = {
+        total_contributed: totalContributed,
+        total_withdrawn: totalWithdrawn,
+        net_invested: netInvested,
+        ending_value: endingValue,
+        dollar_gain: endingValue - netInvested,
+        benchmark_ending_values: benchmarkEndingValues,
+        ...(anchorRebased ? { money_weighted_metrics: anchorRebased.metrics } : {}),
+      };
+    } else if (anchorBacktest.snap.dca_summary) {
+      windowDcaSummary = anchorBacktest.snap.dca_summary;
+    }
+  }
+
   return {
     ...baseView,
+    initial_capital: targetInitialCapital,
     start_date: activeStart,
     end_date: activeEnd,
     years:
       windowChanged || baseView.years <= 0
         ? calendarYearsBetween(activeStart, activeEnd)
         : baseView.years,
+    ...(windowDcaSummary ? { dca_summary: windowDcaSummary } : {}),
     entries: allEntries,
     series: displaySeries,
   };

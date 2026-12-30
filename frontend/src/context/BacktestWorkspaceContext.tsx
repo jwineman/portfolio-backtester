@@ -780,6 +780,7 @@ export function BacktestWorkspaceProvider({ children }: { readonly children: Rea
       alignToCommonWindow: ui.config.alignToBenchmarks,
       dcaMode: ui.dcaChartMode,
       dateRange: ui.chartDateRange,
+      selectedKey: ui.selectedStrategyKey,
       resolveBacktestLabel: (bt) => formatBacktestLabel(bt),
     });
   }, [
@@ -790,6 +791,7 @@ export function BacktestWorkspaceProvider({ children }: { readonly children: Rea
     ui.hiddenSeries,
     ui.dcaChartMode,
     ui.chartDateRange,
+    ui.selectedStrategyKey,
   ]);
 
   const availableDateBounds = useMemo(() => {
@@ -1100,6 +1102,9 @@ export function BacktestWorkspaceProvider({ children }: { readonly children: Rea
   }, [commonView]);
 
   const activeDcaSummary = useMemo(() => {
+    if (commonView?.dca_summary) {
+      return commonView.dca_summary;
+    }
     if (selectedSnapshot?.dca_summary) {
       return selectedSnapshot.dca_summary;
     }
@@ -1110,7 +1115,7 @@ export function BacktestWorkspaceProvider({ children }: { readonly children: Rea
       }
     }
     return undefined;
-  }, [selectedSnapshot, backtests, ui.hiddenSeries, snapshots]);
+  }, [commonView?.dca_summary, selectedSnapshot, backtests, ui.hiddenSeries, snapshots]);
 
   const windowStripMeta = useMemo(() => {
     let focusedSnap = selectedSnapshot;
