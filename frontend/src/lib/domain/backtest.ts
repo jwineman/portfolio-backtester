@@ -73,6 +73,7 @@ export interface MergeViewOptions {
   alignToCommonWindow?: boolean;
   dcaMode?: 'dollar' | 'twr';
   dateRange?: ChartDateRange;
+  selectedKey?: string | null;
   resolveBacktestLabel?: (backtest: Backtest) => string;
 }
 

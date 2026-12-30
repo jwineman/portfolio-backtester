@@ -3,6 +3,7 @@ import type {
   BenchmarkPoint,
   BenchmarkResult,
   DailyRealizedGains,
+  DcaSummary,
   PerformanceMetrics,
   RebalanceEvent,
   RiskFreeRate,
@@ -68,6 +69,8 @@ export interface CommonBacktestView {
   /** Rebalance markers for the currently inspected backtest/strategy. */
   activeRebalanceDates?: string[];
   activeRebalanceCount?: number;
+  /** Window-scoped DCA summary for the active anchor backtest when in money-weighted mode. */
+  dca_summary?: DcaSummary;
   entries: SeriesEntry[];
   series: ChartPoint[];
 }

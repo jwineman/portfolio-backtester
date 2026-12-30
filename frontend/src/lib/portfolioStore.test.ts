@@ -997,4 +997,167 @@ describe('portfolioStore persistence', () => {
       8
     );
   });
+
+  it('rebases built-in benchmarks and mirrors anchor DCA cashflows onto the active window', () => {
+    const baseView: CommonBacktestView = {
+      start_date: '2024-01-02',
+      end_date: '2026-01-02',
+      years: 2,
+      initial_capital: 10000,
+      risk_free_rate_pct: 0,
+      entries: [
+        {
+          kind: 'benchmark',
+          ticker: 'VT',
+          label: 'Global Stock Market',
+          description: 'Vanguard Total World Stock ETF (VT)',
+          start_date: '2024-01-02',
+          end_date: '2026-01-02',
+          same_window: true,
+          expense_ratio_pct: 0.06,
+          metrics: makeMetrics({ final_value: 12100 }),
+        },
+      ],
+      series: [
+        { date: '2024-01-02', benchmarks: { VT: 10000 }, benchmark_dds: { VT: 0 }, rebalanced: false },
+        { date: '2025-01-02', benchmarks: { VT: 11000 }, benchmark_dds: { VT: 0 }, rebalanced: false },
+        { date: '2025-07-02', benchmarks: { VT: 11550 }, benchmark_dds: { VT: 0 }, rebalanced: false },
+        { date: '2026-01-02', benchmarks: { VT: 12100 }, benchmark_dds: { VT: 0 }, rebalanced: false },
+      ],
+    };
+
+    const customPortfolio = makePortfolio('Sharper & Calmer', [['SPMO', 100]]);
+    const customBt = makeBacktest({
+      portfolio: customPortfolio,
+      initial_capital: 100000,
+    });
+    const customKey = backtestKey(customBt);
+    const customSnap = snapshotFromResponse(
+      makeBacktestResponse({
+        start_date: '2024-01-02',
+        end_date: '2026-01-02',
+        years: 2,
+        initial_capital: 100000,
+        portfolio: {
+          label: 'Sharper & Calmer',
+          allocations: [{ ticker: 'SPMO', weight: 100 }],
+          rebalance_count: 0,
+          rebalance_events: [],
+          expense_ratio_pct: 0.13,
+          metrics: makeMetrics({ final_value: 120000 }),
+        },
+        dca_summary: {
+          total_contributed: 150000,
+          total_withdrawn: 0,
+          net_invested: 250000,
+          ending_value: 290000,
+          dollar_gain: 40000,
+          benchmark_ending_values: {},
+          money_weighted_metrics: makeMetrics({ final_value: 290000 }),
+        },
+        series: [
+          {
+            date: '2024-01-02',
+            value: 100000,
+            dd: 0,
+            dca_value: 100000,
+            dca_dd: 0,
+            net_invested: 100000,
+          },
+          {
+            date: '2025-01-02',
+            value: 100000,
+            dd: 0,
+            dca_value: 249000,
+            dca_dd: 0,
+            net_invested: 249000,
+          },
+          {
+            date: '2025-07-02',
+            value: 110000,
+            dd: 0,
+            dca_value: 274400,
+            dca_dd: 0,
+            net_invested: 249500,
+          },
+          {
+            date: '2026-01-02',
+            value: 120000,
+            dd: 0,
+            dca_value: 299800,
+            dca_dd: 0,
+            net_invested: 250000,
+          },
+        ],
+      }),
+      customPortfolio.name
+    );
+
+    // 1. TWR full window: both VT and commonView.initial_capital rebase to $100,000
+    const twrFull = mergeBacktestsIntoView(
+      baseView,
+      [customBt],
+      { [customKey]: customSnap },
+      { hidden: { [customKey]: false, VT: false }, dcaMode: 'twr', selectedKey: customKey }
+    );
+    expect(twrFull.initial_capital).toBeCloseTo(100000, 6);
+    expect(twrFull.series[0].benchmarks['VT']).toBeCloseTo(100000, 6);
+    expect(twrFull.series[3].benchmarks['VT']).toBeCloseTo(121000, 6);
+    expect(twrFull.entries.find((e) => e.ticker === 'VT')?.metrics.final_value).toBeCloseTo(
+      121000,
+      4
+    );
+
+    // 2. Dollar DCA zoomed window (2025-01-02 -> 2026-01-02):
+    //    both portfolio & VT restart at $100,000 with ONLY the +$500 / +$500 in-window deltas
+    const zoomedDca = mergeBacktestsIntoView(
+      baseView,
+      [customBt],
+      { [customKey]: customSnap },
+      {
+        hidden: { [customKey]: false, VT: false },
+        dcaMode: 'dollar',
+        selectedKey: customKey,
+        dateRange: { startDate: '2025-01-02', endDate: '2026-01-02' },
+      }
+    );
+    expect(zoomedDca.initial_capital).toBeCloseTo(100000, 6);
+    // Anchor net_invested starts at $100k and adds only $1k in-window (not $250k!)
+    expect(zoomedDca.series[0].net_invested).toBeCloseTo(100000, 6);
+    expect(zoomedDca.series[1].net_invested).toBeCloseTo(100500, 6);
+    expect(zoomedDca.series[2].net_invested).toBeCloseTo(101000, 6);
+    // Portfolio DCA: 100k -> 100k*(1.1)+500 = 110,500 -> 110,500*(120/110)+500 = 121,045.45
+    const expectedPortEnd = (100000 * 1.1 + 500) * (120000 / 110000) + 500;
+    expect(zoomedDca.series[0].benchmarks_dca?.[customKey]).toBeCloseTo(100000, 6);
+    expect(zoomedDca.series[2].benchmarks_dca?.[customKey]).toBeCloseTo(expectedPortEnd, 4);
+    // Mirrored VT DCA: 100k -> 100k*(11550/11000)+500 = 105,500 -> 105,500*(12100/11550)+500
+    const expectedVtMid = 100000 * (11550 / 11000) + 500;
+    const expectedVtEnd = expectedVtMid * (12100 / 11550) + 500;
+    expect(zoomedDca.series[0].benchmarks_dca?.['VT']).toBeCloseTo(100000, 6);
+    expect(zoomedDca.series[1].benchmarks_dca?.['VT']).toBeCloseTo(expectedVtMid, 4);
+    expect(zoomedDca.series[2].benchmarks_dca?.['VT']).toBeCloseTo(expectedVtEnd, 4);
+    expect(zoomedDca.entries.find((e) => e.ticker === 'VT')?.metrics.final_value).toBeCloseTo(
+      expectedVtEnd,
+      4
+    );
+    // Window-scoped dca_summary must report in-window totals, not full-history $250k!
+    expect(zoomedDca.dca_summary?.total_contributed).toBeCloseTo(1000, 6);
+    expect(zoomedDca.dca_summary?.total_withdrawn).toBeCloseTo(0, 6);
+    expect(zoomedDca.dca_summary?.net_invested).toBeCloseTo(101000, 6);
+    expect(zoomedDca.dca_summary?.ending_value).toBeCloseTo(expectedPortEnd, 4);
+    expect(zoomedDca.dca_summary?.dollar_gain).toBeCloseTo(expectedPortEnd - 101000, 4);
+    expect(zoomedDca.dca_summary?.benchmark_ending_values['VT']).toBeCloseTo(expectedVtEnd, 4);
+
+    // 3. Hiding all custom backtests falls back to baseView's $10,000 with no mirrored DCA
+    const benchmarkOnly = mergeBacktestsIntoView(
+      baseView,
+      [customBt],
+      { [customKey]: customSnap },
+      { hidden: { [customKey]: true, VT: false }, dcaMode: 'dollar', selectedKey: customKey }
+    );
+    expect(benchmarkOnly.initial_capital).toBeCloseTo(10000, 6);
+    expect(benchmarkOnly.series[0].benchmarks['VT']).toBeCloseTo(10000, 6);
+    expect(benchmarkOnly.series[0].benchmarks_dca?.['VT']).toBeUndefined();
+    expect(benchmarkOnly.dca_summary).toBeUndefined();
+  });
 });
