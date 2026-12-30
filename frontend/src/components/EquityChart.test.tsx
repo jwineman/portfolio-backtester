@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { copyChartScreenshot } from '../lib/chartScreenshot';
 import type { CommonBacktestView, PerformanceMetrics, StrategyTelemetryPoint } from '../types';
 import { EquityChart } from './EquityChart';
+import { EquityTooltip } from './equity-chart/EquityChartCanvas';
 
 vi.mock('../lib/chartScreenshot', () => ({
   copyChartScreenshot: vi.fn(),
@@ -475,5 +476,64 @@ describe('EquityChart screenshot camera button', () => {
     });
     expect(within(trendSwitcher).getByRole('button', { name: 'Portfolio' })).toBeDisabled();
     expect(bar).toHaveTextContent(/trend shading/i);
+  });
+
+  it('shows cumulative DCA delta on Net Invested and computes series tooltip % vs Net Invested', () => {
+    const row = {
+      date: '2026-12-08',
+      rebalanced: false,
+      __net_invested: 120081.58,
+      VT: 127180,
+      'bt-1': 119945,
+    };
+
+    render(
+      <EquityTooltip
+        active
+        label="2026-12-08"
+        initialCapital={108081.58}
+        payload={[
+          { dataKey: 'VT', name: 'Global Stock Market', value: 127180, color: '#60a5fa', payload: row },
+          {
+            dataKey: '__net_invested',
+            name: 'Net Invested',
+            value: 120081.58,
+            color: '#94a3b8',
+            payload: row,
+          },
+          {
+            dataKey: 'bt-1',
+            name: 'Sharper & Calmer',
+            value: 119945,
+            color: '#10b981',
+            payload: row,
+          },
+        ]}
+      />
+    );
+
+    const netRow = screen.getByText('Net Invested').parentElement!.parentElement!;
+    expect(netRow).toHaveTextContent('$120,082 (+$12,000 DCA)');
+
+    const vtPct = screen.getByText('(+5.9%)');
+    expect(vtPct).toHaveClass('text-emerald-400');
+
+    const portPct = screen.getByText('(-0.1%)');
+    expect(portPct).toHaveClass('text-rose-400');
+  });
+
+  it('keeps series tooltip % anchored to initialCapital when __net_invested is absent (TWR mode)', () => {
+    const row = { date: '2026-12-08', rebalanced: false, VT: 12000 };
+
+    render(
+      <EquityTooltip
+        active
+        label="2026-12-08"
+        initialCapital={10000}
+        payload={[{ dataKey: 'VT', name: 'VT', value: 12000, color: '#60a5fa', payload: row }]}
+      />
+    );
+
+    expect(screen.getByText('(+20.0%)')).toHaveClass('text-emerald-400');
   });
 });
