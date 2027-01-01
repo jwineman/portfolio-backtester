@@ -45,7 +45,7 @@ export interface RetirementStatsSummary {
   startMonth: string | null;
   endMonth: string | null;
   horizons: HorizonRetirementStats[];
-  /** Default horizon to display (30Y when available, else longest available, else 30Y). */
+  /** Default horizon to display (30Y when available, else longest available, else 10Y). */
   defaultHorizon: RetirementHorizonYears;
   /** Horizon shown in the collapsed header badge, or null if history < 10Y. */
   badgeHorizon: RetirementHorizonYears | null;
@@ -293,7 +293,7 @@ export function computeRetirementStats(
     startMonth,
     endMonth,
     horizons: horizonRows,
-    defaultHorizon: badgeRow?.years ?? 30,
+    defaultHorizon: badgeRow?.years ?? 10,
     badgeHorizon: badgeRow?.years ?? null,
     badgeWorstSwr: badgeRow?.swr?.min ?? null,
   };
