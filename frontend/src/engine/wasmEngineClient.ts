@@ -148,7 +148,8 @@ export class WasmEngineClient {
         new Worker(new URL('./backtesterWorker.ts', import.meta.url), {
           type: 'module',
         }) as unknown as WasmWorkerLike);
-    this.loadSnapshotFn = options.loadSnapshot ?? fetchPriceSnapshot;
+    this.loadSnapshotFn = (req, signal) =>
+      (options.loadSnapshot ?? fetchPriceSnapshot)(req, signal);
   }
 
   private spawnWorker(): WasmWorkerLike {
