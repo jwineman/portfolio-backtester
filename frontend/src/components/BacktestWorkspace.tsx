@@ -7,6 +7,7 @@ import { AnnualReturnsChart } from './AnnualReturnsChart';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
 import { CorrelationMatrixCard } from './CorrelationMatrixCard';
 import { DrawdownChart } from './DrawdownChart';
+import { DrawdownEpisodesCard } from './DrawdownEpisodesCard';
 import { EquityChart } from './EquityChart';
 import { MetricsTable } from './MetricsTable';
 import { PortfolioBuilder } from './PortfolioBuilder';
@@ -320,6 +321,12 @@ export function BacktestWorkspace() {
                       />
                     )}
                     <DrawdownChart className="mt-3" data={commonView} hidden={hiddenSeries} />
+                    <DrawdownEpisodesCard
+                      className="mt-3"
+                      data={chartView ?? commonView}
+                      hidden={hiddenSeries}
+                      selectedKey={selectedStrategy?.key ?? ''}
+                    />
                     <AnnualReturnsChart
                       className="mt-3"
                       data={chartView ?? commonView}

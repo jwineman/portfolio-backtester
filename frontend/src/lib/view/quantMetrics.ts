@@ -620,6 +620,143 @@ export function computeCorrelationBetaMatrix(
   };
 }
 
+export interface DrawdownPathPoint {
+  dayOffset: number;
+  date: string;
+  dd: number;
+}
+
+export interface DrawdownEpisode {
+  id: string;
+  peakDate: string;
+  troughDate: string;
+  recoveryDate: string | null;
+  /** Most negative drawdown fraction during the episode (e.g. `-0.34`). */
+  depth: number;
+  daysToTrough: number;
+  daysToRecovery: number | null;
+  totalUnderwaterDays: number;
+  /** Average drawdown fraction across the underwater days of the episode. */
+  avgDrawdown: number;
+  /** Annualized return over the ~1Y following recovery (when recovered and sufficient data remains). */
+  postRecovery1yCagr: number | null;
+  /** Annualized return over the ~3Y following recovery (when recovered and sufficient data remains). */
+  postRecovery3yCagr: number | null;
+  path: DrawdownPathPoint[];
+}
+
+function postRecoveryCagr(
+  dates: readonly string[],
+  values: readonly number[],
+  recoveryIdx: number,
+  targetDays: number
+): number | null {
+  const startDate = dates[recoveryIdx];
+  const startVal = values[recoveryIdx];
+  if (!Number.isFinite(startVal) || startVal <= 0) return null;
+
+  for (let j = recoveryIdx + 1; j < dates.length; j++) {
+    const days = calendarDaysBetween(startDate, dates[j]);
+    if (days >= targetDays) {
+      if (days > targetDays + 45) return null;
+      const endVal = values[j];
+      if (!Number.isFinite(endVal) || endVal <= 0) return null;
+      const years = calendarYearsBetween(startDate, dates[j]);
+      return (endVal / startVal) ** (1 / years) - 1;
+    }
+  }
+  return null;
+}
+
+/**
+ * Extracts distinct peak-to-trough-to-recovery drawdown episodes from an aligned daily value curve.
+ */
+export function extractDrawdownEpisodes(
+  dates: readonly string[],
+  values: readonly number[]
+): DrawdownEpisode[] {
+  if (dates.length < 2 || dates.length !== values.length) return [];
+
+  const drawdowns: number[] = [];
+  let peakVal = -Infinity;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (Number.isFinite(v) && v > peakVal) peakVal = v;
+    drawdowns.push(peakVal > 0 && Number.isFinite(v) ? v / peakVal - 1 : 0);
+  }
+
+  const episodes: DrawdownEpisode[] = [];
+  let activePeakIdx: number | null = null;
+  let troughIdx = 0;
+  let troughDd = 0;
+  let ddSum = 0;
+  let ddCount = 0;
+
+  const finalizeEpisode = (endIdx: number, recovered: boolean) => {
+    if (activePeakIdx === null || ddCount === 0 || troughDd >= -1e-6) return;
+    const peakDate = dates[activePeakIdx];
+    const troughDate = dates[troughIdx];
+    const recoveryDate = recovered ? dates[endIdx] : null;
+    const endDate = dates[endIdx];
+
+    const path: DrawdownPathPoint[] = [];
+    for (let k = activePeakIdx; k <= endIdx; k++) {
+      path.push({
+        dayOffset: Math.max(0, calendarDaysBetween(peakDate, dates[k])),
+        date: dates[k],
+        dd: drawdowns[k],
+      });
+    }
+
+    episodes.push({
+      id: peakDate,
+      peakDate,
+      troughDate,
+      recoveryDate,
+      depth: troughDd,
+      daysToTrough: Math.max(0, calendarDaysBetween(peakDate, troughDate)),
+      daysToRecovery: recovered ? Math.max(0, calendarDaysBetween(troughDate, endDate)) : null,
+      totalUnderwaterDays: Math.max(0, calendarDaysBetween(peakDate, endDate)),
+      avgDrawdown: ddSum / ddCount,
+      postRecovery1yCagr: recovered ? postRecoveryCagr(dates, values, endIdx, 365) : null,
+      postRecovery3yCagr: recovered ? postRecoveryCagr(dates, values, endIdx, 1095) : null,
+      path,
+    });
+  };
+
+  for (let i = 0; i < dates.length; i++) {
+    const dd = drawdowns[i];
+    if (activePeakIdx === null) {
+      if (dd < -1e-6 && i > 0) {
+        activePeakIdx = i - 1;
+        troughIdx = i;
+        troughDd = dd;
+        ddSum = dd;
+        ddCount = 1;
+      }
+    } else if (dd >= -1e-12) {
+      finalizeEpisode(i, true);
+      activePeakIdx = null;
+      troughDd = 0;
+      ddSum = 0;
+      ddCount = 0;
+    } else {
+      ddSum += dd;
+      ddCount += 1;
+      if (dd < troughDd) {
+        troughDd = dd;
+        troughIdx = i;
+      }
+    }
+  }
+
+  if (activePeakIdx !== null) {
+    finalizeEpisode(dates.length - 1, false);
+  }
+
+  return episodes;
+}
+
 export interface MirroredDcaPoint {
   dcaValue: number;
   netInvested: number;
