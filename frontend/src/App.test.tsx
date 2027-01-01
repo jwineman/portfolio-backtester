@@ -983,7 +983,7 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
     render(<App />);
 
     // Existing identical "Trend Following 2" in localStorage is collapsed on load
-    expect(screen.getByRole('heading', { name: /saved portfolios \(1\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Saved (1)' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByText('Trend Following 2')).not.toBeInTheDocument();
 
     // Trying to save "Trend Following 2" with identical default 60/20/20 allocations + same Risk Parity strategy errors
@@ -1001,7 +1001,7 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
     await user.click(within(builtInGroup).getByRole('button', { name: 'Trend 21/126d Weekly' }));
     await user.click(screen.getByRole('button', { name: /save portfolio/i }));
 
-    expect(screen.getByRole('heading', { name: /saved portfolios \(2\)/i })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'Saved (2)' })).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByText('Trend Following 2')).toBeInTheDocument();
   });
 
@@ -1057,33 +1057,28 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
     );
   });
 
-  it('prepopulates Slow & Steady, Risk Adjusted Growth, Basic Trend Following, and Blended 80/20 into localStorage when there is no ?d in the URL', async () => {
+  it('prepopulates Classic 60/40 and Permanent Portfolio vs SPY into localStorage when there is no ?d in the URL', async () => {
     window.history.replaceState(null, '', '/');
 
     render(<App />);
 
     const toggleGroup = await screen.findByRole('group', { name: /chart series toggles/i });
     await waitFor(() => {
+      expect(within(toggleGroup).getByRole('button', { name: 'S&P 500' })).toHaveAttribute(
+        'aria-pressed',
+        'true'
+      );
       expect(
-        within(toggleGroup).getByRole('button', { name: 'Global Stock Market' })
-      ).toHaveAttribute('aria-pressed', 'true');
-      expect(within(toggleGroup).queryByRole('button', { name: 'S&P 500' })).not.toBeInTheDocument();
+        within(toggleGroup).queryByRole('button', { name: 'Global Stock Market' })
+      ).not.toBeInTheDocument();
       expect(
         within(toggleGroup).queryByRole('button', { name: /AOR|Nasdaq/i })
       ).not.toBeInTheDocument();
       expect(
-        within(toggleGroup).getByRole('button', { name: 'Slow & Steady ±3% rebalance' })
+        within(toggleGroup).getByRole('button', { name: 'Classic 60/40 yearly rebalance' })
       ).toHaveAttribute('aria-pressed', 'true');
       expect(
-        within(toggleGroup).getByRole('button', { name: 'Risk Adjusted Growth ±3% rebalance' })
-      ).toHaveAttribute('aria-pressed', 'true');
-      expect(
-        within(toggleGroup).getByRole('button', { name: 'Basic Trend Following' })
-      ).toHaveAttribute('aria-pressed', 'true');
-      expect(
-        within(toggleGroup).getByRole('button', {
-          name: 'Blended 80/20 Risk Adj Growth / Basic Trend Foll',
-        })
+        within(toggleGroup).getByRole('button', { name: 'Permanent Portfolio yearly rebalance' })
       ).toHaveAttribute('aria-pressed', 'true');
     });
 
@@ -1091,52 +1086,34 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
       window.localStorage.getItem(PORTFOLIOS_STORAGE_KEY) ?? '[]'
     );
     expect(storedPortfolios.map((p: { name: string }) => p.name)).toEqual([
-      'Slow & Steady',
-      'Risk Adjusted Growth',
-      'Blended 80/20 Risk Adj Growth / Basic Trend Foll',
-      'Basic Trend Following',
+      'Classic 60/40',
+      'Permanent Portfolio',
     ]);
 
-    const blended = storedPortfolios[2];
-    expect(blended.slices).toHaveLength(2);
-    expect(blended.slices[0]).toMatchObject({ kind: 'portfolio', weight: 80 });
-    expect(blended.slices[0].portfolio.name).toBe('Risk Adjusted Growth');
-    expect(blended.slices[1]).toMatchObject({ kind: 'portfolio', weight: 20 });
-    expect(blended.slices[1].portfolio.name).toBe('Basic Trend Following');
-    expect(blended.slices[1].portfolio.strategies.map((s: { name: string }) => s.name)).toEqual([
-      'Trend 21/126d Weekly',
-      'Risk Parity 63d Weekly',
+    expect(storedPortfolios[0].slices).toEqual([
+      { kind: 'ticker', symbol: 'SPY', weight: 60 },
+      { kind: 'ticker', symbol: 'BND', weight: 40 },
     ]);
-    expect(blended.strategies.map((s: { name: string }) => s.name)).toEqual(['Drift Band ±3%']);
-
-    const basicTrend = storedPortfolios[3];
-    expect(basicTrend.slices).toEqual([
-      { kind: 'ticker', symbol: 'VT', weight: 60 },
-      { kind: 'ticker', symbol: 'GLDM', weight: 30 },
-      { kind: 'ticker', symbol: 'IBIT', weight: 10 },
-    ]);
-    expect(basicTrend.strategies.map((s: { name: string }) => s.name)).toEqual([
-      'Trend 21/126d Weekly',
-      'Vol Target 15% 63d Weekly Breadth',
-      'Risk Parity 63d Weekly',
+    expect(storedPortfolios[1].slices).toEqual([
+      { kind: 'ticker', symbol: 'VTI', weight: 25 },
+      { kind: 'ticker', symbol: 'TLT', weight: 25 },
+      { kind: 'ticker', symbol: 'GLD', weight: 25 },
+      { kind: 'ticker', symbol: 'BIL', weight: 25 },
     ]);
 
     const storedStrategies = JSON.parse(
       window.localStorage.getItem(STRATEGIES_STORAGE_KEY) ?? '[]'
     );
     expect(storedStrategies.map((s: { name: string }) => s.name)).toEqual([
-      'Drift Band ±3%',
-      'Trend 21/126d Weekly',
-      'Risk Parity 63d Weekly',
-      'Vol Target 15% 63d Weekly Breadth',
+      'Rebalance Yearly',
       'DCA +$100 Weekly',
     ]);
 
-    // Synced URL carries all 4 starter backtests and selects the 4th (Basic Trend Following) by default
+    // Synced URL carries both starter backtests vs SPY and selects Classic 60/40 by default
     await waitFor(() => {
       const synced = parseChartUrlState(window.location.search);
-      expect(synced.portfolios).toHaveLength(4);
-      expect(synced.selectedSeries).toEqual({ kind: 'custom', index: 3 });
+      expect(synced.portfolios).toHaveLength(2);
+      expect(synced.selectedSeries).toEqual({ kind: 'custom', index: 0 });
     });
   });
 
@@ -2000,7 +1977,41 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
 
   it('keeps the strategy filter on All by default on page load and persists it to ?d= only after the user enables it', async () => {
     const user = userEvent.setup();
-    window.history.replaceState(null, '', '/');
+    const trendBacktest: Backtest = {
+      portfolio: {
+        name: 'Trend Core',
+        slices: [
+          { kind: 'ticker', symbol: 'VT', weight: 60 },
+          { kind: 'ticker', symbol: 'GLDM', weight: 30 },
+          { kind: 'ticker', symbol: 'IBIT', weight: 10 },
+        ],
+        strategies: [
+          {
+            kind: 'trend_following',
+            name: 'Trend 21/126d Weekly',
+            fast_lookback_days: 21,
+            slow_lookback_days: 126,
+            check_frequency: 'weekly',
+            cash_ticker: null,
+          },
+        ],
+      },
+      overlay_strategies: [],
+      initial_capital: 10000,
+      risk_free_rate: { kind: 'historical' },
+      align_to_benchmarks: true,
+      start_date: null,
+      end_date: null,
+    };
+    const params = buildChartSearchParams(
+      ['VT'],
+      { VT: false },
+      'linear',
+      true,
+      undefined,
+      [trendBacktest]
+    );
+    window.history.replaceState(null, '', `/?${params.toString()}`);
 
     mockedRunBacktest.mockImplementation(async (req) => {
       const base = makeResponseFor(req);
@@ -2060,7 +2071,7 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
 
     render(<App />);
 
-    // Default selected starter is Basic Trend Following, which has Trend 21/126d Weekly
+    // Loaded URL selects Trend Core, which has Trend 21/126d Weekly
     const growthSection = await waitFor(() => {
       const el = document.getElementById('growth-chart-section');
       expect(el).not.toBeNull();

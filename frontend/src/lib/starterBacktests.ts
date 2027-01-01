@@ -11,39 +11,15 @@ import { normalizePortfolio, portfolioKey, upsertStrategy } from './strategyStor
 export interface StarterBacktestDef {
   portfolio: Portfolio;
   overlayStrategies: Strategy[];
+  benchmark_ticker?: string;
   /** Selects this starter backtest by default when no `?d` URL parameter is present. */
   defaultSelected?: boolean;
 }
 
-const DRIFT_BAND_3_PCT: Strategy = {
-  kind: 'drift_band_rebalance',
-  name: 'Drift Band ±3%',
-  threshold_pct: 3,
-};
-
-const TREND_21_126_WEEKLY: Strategy = {
-  kind: 'trend_following',
-  name: 'Trend 21/126d Weekly',
-  fast_lookback_days: 21,
-  slow_lookback_days: 126,
-  check_frequency: 'weekly',
-  cash_ticker: null,
-};
-
-const VOL_TARGET_15_63_WEEKLY_BREADTH: Strategy = {
-  kind: 'volatility_targeting',
-  name: 'Vol Target 15% 63d Weekly Breadth',
-  target_vol_pct: 15,
-  vol_lookback_days: 63,
-  target_mode: 'breadth_scaled',
-  check_frequency: 'weekly',
-};
-
-const RISK_PARITY_63D_WEEKLY: Strategy = {
-  kind: 'risk_parity',
-  name: 'Risk Parity 63d Weekly',
-  vol_lookback_days: 63,
-  check_frequency: 'weekly',
+const REBALANCE_YEARLY: Strategy = {
+  kind: 'time_based_rebalance',
+  name: 'Rebalance Yearly',
+  schedule: { mode: 'calendar', cadence: 'yearly' },
 };
 
 const DCA_100_WEEKLY: Strategy = {
@@ -56,79 +32,35 @@ const DCA_100_WEEKLY: Strategy = {
 
 export const DEFAULT_STARTER_STRATEGIES: readonly Strategy[] = [DCA_100_WEEKLY];
 
-const SLOW_AND_STEADY_PORTFOLIO: Portfolio = {
-  name: 'Slow & Steady',
+const CLASSIC_60_40_PORTFOLIO: Portfolio = {
+  name: 'Classic 60/40',
   slices: [
-    { kind: 'ticker', symbol: 'JAAA', weight: 40 },
-    { kind: 'ticker', symbol: 'CLSE', weight: 15 },
-    { kind: 'ticker', symbol: 'DBMF', weight: 15 },
-    { kind: 'ticker', symbol: 'BTAL', weight: 10 },
-    { kind: 'ticker', symbol: 'GLDM', weight: 10 },
-    { kind: 'ticker', symbol: 'SPMO', weight: 10 },
+    { kind: 'ticker', symbol: 'SPY', weight: 60 },
+    { kind: 'ticker', symbol: 'BND', weight: 40 },
   ],
 };
 
-const RISK_ADJUSTED_GROWTH_PORTFOLIO: Portfolio = {
-  name: 'Risk Adjusted Growth',
+const PERMANENT_PORTFOLIO: Portfolio = {
+  name: 'Permanent Portfolio',
   slices: [
-    { kind: 'ticker', symbol: 'DBMF', weight: 25 },
-    { kind: 'ticker', symbol: 'SPMO', weight: 24 },
-    { kind: 'ticker', symbol: 'AVUV', weight: 12 },
-    { kind: 'ticker', symbol: 'AVDV', weight: 12 },
-    { kind: 'ticker', symbol: 'GLDM', weight: 10 },
-    { kind: 'ticker', symbol: 'CLSE', weight: 6 },
-    { kind: 'ticker', symbol: 'IBIT', weight: 5 },
-    { kind: 'ticker', symbol: 'BTAL', weight: 4.2 },
-    { kind: 'ticker', symbol: 'TQQQ', weight: 1.8 },
+    { kind: 'ticker', symbol: 'VTI', weight: 25 },
+    { kind: 'ticker', symbol: 'TLT', weight: 25 },
+    { kind: 'ticker', symbol: 'GLD', weight: 25 },
+    { kind: 'ticker', symbol: 'BIL', weight: 25 },
   ],
-};
-
-const BLENDED_BASIC_TREND_SLICE: Portfolio = {
-  name: 'Basic Trend Following',
-  slices: [
-    { kind: 'ticker', symbol: 'VT', weight: 60 },
-    { kind: 'ticker', symbol: 'GLDM', weight: 30 },
-    { kind: 'ticker', symbol: 'IBIT', weight: 10 },
-  ],
-  strategies: [TREND_21_126_WEEKLY, RISK_PARITY_63D_WEEKLY],
-};
-
-const BLENDED_80_20_PORTFOLIO: Portfolio = {
-  name: 'Blended 80/20 Risk Adj Growth / Basic Trend Foll',
-  slices: [
-    { kind: 'portfolio', portfolio: RISK_ADJUSTED_GROWTH_PORTFOLIO, weight: 80 },
-    { kind: 'portfolio', portfolio: BLENDED_BASIC_TREND_SLICE, weight: 20 },
-  ],
-  strategies: [DRIFT_BAND_3_PCT],
-};
-
-const BASIC_TREND_FOLLOWING_PORTFOLIO: Portfolio = {
-  name: 'Basic Trend Following',
-  slices: [
-    { kind: 'ticker', symbol: 'VT', weight: 60 },
-    { kind: 'ticker', symbol: 'GLDM', weight: 30 },
-    { kind: 'ticker', symbol: 'IBIT', weight: 10 },
-  ],
-  strategies: [TREND_21_126_WEEKLY, VOL_TARGET_15_63_WEEKLY_BREADTH, RISK_PARITY_63D_WEEKLY],
 };
 
 export const DEFAULT_STARTER_BACKTESTS: readonly StarterBacktestDef[] = [
   {
-    portfolio: SLOW_AND_STEADY_PORTFOLIO,
-    overlayStrategies: [DRIFT_BAND_3_PCT],
-  },
-  {
-    portfolio: RISK_ADJUSTED_GROWTH_PORTFOLIO,
-    overlayStrategies: [DRIFT_BAND_3_PCT],
-  },
-  {
-    portfolio: BLENDED_80_20_PORTFOLIO,
-    overlayStrategies: [],
-  },
-  {
-    portfolio: BASIC_TREND_FOLLOWING_PORTFOLIO,
-    overlayStrategies: [],
+    portfolio: CLASSIC_60_40_PORTFOLIO,
+    overlayStrategies: [REBALANCE_YEARLY],
+    benchmark_ticker: 'SPY',
     defaultSelected: true,
+  },
+  {
+    portfolio: PERMANENT_PORTFOLIO,
+    overlayStrategies: [REBALANCE_YEARLY],
+    benchmark_ticker: 'SPY',
   },
 ];
 
@@ -181,6 +113,7 @@ export function prepopulateStarterBacktests(
     const btRes = upsertBacktest(backtests, {
       portfolio: canonical,
       overlay_strategies: overlayStrategies,
+      ...(starter.benchmark_ticker ? { benchmark_ticker: starter.benchmark_ticker } : {}),
       initial_capital: 10000,
       risk_free_rate: { kind: 'historical' },
       align_to_benchmarks: true,

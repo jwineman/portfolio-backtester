@@ -2,6 +2,7 @@ import { Check, Layers, Pencil, Plus, Save, SlidersHorizontal, Trash2, X } from 
 import { useMemo, useRef, useState } from 'react';
 import { useTickerDisplayLabelsVersion } from '../hooks/useTickerDisplayLabel';
 import {
+  MODEL_PORTFOLIO_PRESETS,
   modelPresetToFormState,
   type ModelPortfolioPreset,
 } from '../lib/modelPresets';
@@ -84,7 +85,17 @@ export function PortfoliosPage({
   const [saveError, setSaveError] = useState<string | null>(null);
   const [expandedStrategyRowId, setExpandedStrategyRowId] = useState<string | null>(null);
   const [loadedPresetId, setLoadedPresetId] = useState<string | null>(null);
+  const [leftTab, setLeftTab] = useState<'saved' | 'templates'>(() =>
+    portfolios.length > 0 ? 'saved' : 'templates'
+  );
   const builderSectionRef = useRef<HTMLDivElement | null>(null);
+  const loadedPreset = useMemo(
+    () =>
+      loadedPresetId
+        ? MODEL_PORTFOLIO_PRESETS.find((preset) => preset.id === loadedPresetId) ?? null
+        : null,
+    [loadedPresetId]
+  );
 
   const portfoliosByKey = useMemo(
     () => new Map(portfolios.map((p) => [portfolioKey(p), p])),
@@ -385,6 +396,7 @@ export function PortfoliosPage({
       setSaveError(outcome.error);
       return;
     }
+    setLeftTab('saved');
     resetForm();
   };
 
@@ -410,24 +422,53 @@ export function PortfoliosPage({
         </button>
       </div>
 
-      <ModelPresetsPanel loadedPresetId={loadedPresetId} onLoadPreset={handleLoadPreset} />
-
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-        {/* Left: Saved Portfolios List */}
+        {/* Left: Unified Saved Portfolios & Templates Card */}
         <div className="min-w-0 space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/40 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
-              Saved Portfolios ({portfolios.length})
-            </h3>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              role="tablist"
+              aria-label="Portfolios and templates"
+              className="inline-flex rounded-lg border border-slate-800/90 bg-slate-950/80 p-0.5"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === 'saved'}
+                onClick={() => setLeftTab('saved')}
+                className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold tracking-wide transition ${
+                  leftTab === 'saved'
+                    ? 'bg-slate-800 text-slate-100 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Saved ({portfolios.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={leftTab === 'templates'}
+                onClick={() => setLeftTab('templates')}
+                className={`cursor-pointer rounded-md px-3 py-1.5 text-xs font-semibold tracking-wide transition ${
+                  leftTab === 'templates'
+                    ? 'bg-slate-800 text-slate-100 shadow-sm'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Templates ({MODEL_PORTFOLIO_PRESETS.length})
+              </button>
+            </div>
             <span className="shrink-0 text-[11px] text-slate-500">
-              Allocations &amp; built-in strategies
+              {leftTab === 'saved' ? 'Allocations & built-in strategies' : 'Classic starting points'}
             </span>
           </div>
 
-          {portfolios.length === 0 ? (
+          {leftTab === 'templates' ? (
+            <ModelPresetsPanel loadedPresetId={loadedPresetId} onLoadPreset={handleLoadPreset} />
+          ) : portfolios.length === 0 ? (
             <p className="rounded-lg border border-dashed border-slate-800 px-4 py-6 text-center text-xs text-slate-500">
-              No saved portfolios yet. Define a mix of tickers or sub-portfolios on the right, then
-              test it with optional strategies on the Backtest page.
+              No saved portfolios yet. Define a mix of tickers or sub-portfolios on the right, or
+              start from a classic template.
             </p>
           ) : (
             <div className="space-y-2">
@@ -522,9 +563,16 @@ export function PortfoliosPage({
           className="min-w-0 space-y-4 rounded-xl border border-slate-800/80 bg-slate-950/40 p-4"
         >
           <div className="flex items-center justify-between gap-2">
-            <h3 className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
-              {editingKey ? 'Edit Portfolio' : 'Create Portfolio'}
-            </h3>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h3 className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
+                {editingKey ? 'Edit Portfolio' : 'Create Portfolio'}
+              </h3>
+              {!editingKey && loadedPreset && (
+                <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 font-mono text-[10px] text-emerald-300">
+                  Loaded: {loadedPreset.name}
+                </span>
+              )}
+            </div>
             {editingKey && (
               <button
                 type="button"

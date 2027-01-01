@@ -113,17 +113,44 @@ describe('PortfoliosPage', () => {
     expect(nameInput).toHaveValue('Kai Wealth');
   });
 
-  it('renders Saved Portfolios before Create Portfolio', () => {
-    render(
+  it('defaults to Templates (5) when empty, Saved (N) when populated, and renders the left card before Create Portfolio', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(
       <PortfoliosPage
         portfolios={[]}
         onSavePortfolio={vi.fn(() => ({ ok: true as const }))}
         onDeletePortfolio={vi.fn()}
       />
     );
-    const headings = screen.getAllByRole('heading', { level: 3 }).map((h) => h.textContent ?? '');
-    expect(headings[0]).toMatch(/saved portfolios/i);
-    expect(headings[1]).toMatch(/create portfolio/i);
+    const tablist = screen.getByRole('tablist', { name: /portfolios and templates/i });
+    const savedTab = within(tablist).getByRole('tab', { name: 'Saved (0)' });
+    const templatesTab = within(tablist).getByRole('tab', { name: 'Templates (5)' });
+    expect(templatesTab).toHaveAttribute('aria-selected', 'true');
+    expect(savedTab).toHaveAttribute('aria-selected', 'false');
+
+    const createHeading = screen.getByRole('heading', { level: 3, name: /create portfolio/i });
+    expect(
+      Boolean(tablist.compareDocumentPosition(createHeading) & Node.DOCUMENT_POSITION_FOLLOWING)
+    ).toBe(true);
+
+    await user.click(savedTab);
+    expect(savedTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(/no saved portfolios yet/i)).toBeInTheDocument();
+
+    unmount();
+
+    render(
+      <PortfoliosPage
+        portfolios={[makePortfolio({ name: 'Core Mix' })]}
+        onSavePortfolio={vi.fn(() => ({ ok: true as const }))}
+        onDeletePortfolio={vi.fn()}
+      />
+    );
+    const populatedTablist = screen.getByRole('tablist', { name: /portfolios and templates/i });
+    expect(within(populatedTablist).getByRole('tab', { name: 'Saved (1)' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
   });
 
   it('formats floating-point allocation weights cleanly and constrains the saved list column against overflow', async () => {
@@ -154,8 +181,8 @@ describe('PortfoliosPage', () => {
     expect(container.textContent).not.toContain('1.4400000000000004');
 
     // Both grid columns must carry min-w-0 so long allocation strings cannot blow out the card width
-    const savedHeading = screen.getByRole('heading', { name: /saved portfolios/i });
-    const savedColumn = savedHeading.closest('div')?.parentElement;
+    const tablist = screen.getByRole('tablist', { name: /portfolios and templates/i });
+    const savedColumn = tablist.closest('div')?.parentElement?.parentElement;
     expect(savedColumn).toHaveClass('min-w-0');
 
     // Loading for edit should also strip float noise from weight inputs
@@ -586,7 +613,7 @@ describe('PortfoliosPage', () => {
     expect(screen.getByText('KISS: Trend 21/126d Weekly')).toBeInTheDocument();
   });
 
-  it('loads a model preset into the builder and saves its slices and strategies cleanly', async () => {
+  it('loads a template into the builder from the Templates tab and saves its slices cleanly', async () => {
     const user = userEvent.setup();
     const onSave = vi.fn<(input: Portfolio, editingKey?: string | null) => { ok: true }>(() => ({
       ok: true,
@@ -601,15 +628,19 @@ describe('PortfoliosPage', () => {
       />
     );
 
-    const presetsToggle = screen.getByRole('button', { name: /model portfolio presets/i });
-    expect(presetsToggle).toHaveAttribute('aria-expanded', 'false');
-    await user.click(presetsToggle);
+    // Defaults to Templates (5) when there are no saved portfolios
+    expect(screen.getByRole('tab', { name: 'Templates (5)' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(
+      screen.queryByRole('button', { name: /model portfolio presets/i })
+    ).not.toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: /load sharper & calmer into builder/i }));
+    await user.click(screen.getByRole('button', { name: /use template: all weather/i }));
 
-    expect(screen.getByLabelText(/portfolio name/i)).toHaveValue('Sharper & Calmer');
-    expect(screen.getByText('Loaded: Sharper & Calmer')).toBeInTheDocument();
-    expect(screen.getByText('Drift Band ±3%')).toBeInTheDocument();
+    expect(screen.getByLabelText(/portfolio name/i)).toHaveValue('All Weather');
+    expect(screen.getByText('Loaded: All Weather')).toBeInTheDocument();
 
     const saveBtn = screen.getByRole('button', { name: /save portfolio/i });
     expect(saveBtn).toBeEnabled();
@@ -618,10 +649,13 @@ describe('PortfoliosPage', () => {
     expect(onSave).toHaveBeenCalledTimes(1);
     const [savedPortfolio, editingKey] = onSave.mock.calls[0];
     expect(editingKey).toBeNull();
-    expect(savedPortfolio.name).toBe('Sharper & Calmer');
-    expect(savedPortfolio.slices).toHaveLength(6);
-    expect(savedPortfolio.strategies).toEqual([
-      { kind: 'drift_band_rebalance', name: 'Drift Band ±3%', threshold_pct: 3 },
+    expect(savedPortfolio.name).toBe('All Weather');
+    expect(savedPortfolio.slices).toEqual([
+      { kind: 'ticker', symbol: 'VTI', weight: 30 },
+      { kind: 'ticker', symbol: 'TLT', weight: 40 },
+      { kind: 'ticker', symbol: 'IEI', weight: 15 },
+      { kind: 'ticker', symbol: 'GLD', weight: 7.5 },
+      { kind: 'ticker', symbol: 'DBC', weight: 7.5 },
     ]);
   });
 });

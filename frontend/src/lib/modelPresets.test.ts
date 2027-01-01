@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 import {
   formatPresetAllocationSummary,
   MODEL_PORTFOLIO_PRESETS,
-  MODEL_PRESET_CATEGORIES,
   modelPresetToFormState,
 } from './modelPresets';
 import { isValidPortfolio } from './portfolioStore';
@@ -47,17 +46,23 @@ function assertPortfolioTreeValid(portfolio: Portfolio, label: string): void {
 }
 
 describe('MODEL_PORTFOLIO_PRESETS', () => {
-  it('contains all 10 curated presets with unique IDs, names, and valid categories', () => {
-    expect(MODEL_PORTFOLIO_PRESETS).toHaveLength(10);
+  it('contains strictly the 5 classic presets with unique IDs and names', () => {
+    expect(MODEL_PORTFOLIO_PRESETS.map((p) => p.name)).toEqual([
+      'Classic 60/40',
+      'Three-Fund',
+      'Permanent Portfolio',
+      'Golden Butterfly',
+      'All Weather',
+    ]);
+
     const ids = new Set(MODEL_PORTFOLIO_PRESETS.map((p) => p.id));
     const names = new Set(MODEL_PORTFOLIO_PRESETS.map((p) => p.name));
-    expect(ids.size).toBe(MODEL_PORTFOLIO_PRESETS.length);
-    expect(names.size).toBe(MODEL_PORTFOLIO_PRESETS.length);
+    expect(ids.size).toBe(5);
+    expect(names.size).toBe(5);
 
     for (const preset of MODEL_PORTFOLIO_PRESETS) {
-      expect(MODEL_PRESET_CATEGORIES).toContain(preset.category);
       expect(preset.summary.trim().length).toBeGreaterThan(0);
-      expect(preset.rebalanceNote.trim().length).toBeGreaterThan(0);
+      expect(preset.rebalanceNote).toBe('Annual');
       expect(preset.portfolio.name).toBe(preset.name);
     }
   });
@@ -69,13 +74,25 @@ describe('MODEL_PORTFOLIO_PRESETS', () => {
     }
   });
 
-  it('configures Sharper & Calmer with exact Drift Band ±3% strategy', () => {
-    const sc = MODEL_PORTFOLIO_PRESETS.find((p) => p.id === 'sharper-and-calmer');
-    expect(sc).toBeDefined();
-    expect(sc!.portfolio.strategies).toEqual([
-      { kind: 'drift_band_rebalance', name: 'Drift Band ±3%', threshold_pct: 3 },
+  it('matches the canonical allocations for all 5 classic templates', () => {
+    expect(
+      MODEL_PORTFOLIO_PRESETS.map((preset) => ({
+        name: preset.name,
+        summary: formatPresetAllocationSummary(preset.portfolio),
+      }))
+    ).toEqual([
+      { name: 'Classic 60/40', summary: 'SPY 60% · BND 40%' },
+      { name: 'Three-Fund', summary: 'VTI 50% · VXUS 30% · BND 20%' },
+      { name: 'Permanent Portfolio', summary: 'VTI 25% · TLT 25% · GLD 25% · BIL 25%' },
+      {
+        name: 'Golden Butterfly',
+        summary: 'VTI 20% · IJS 20% · TLT 20% · SHY 20% · GLD 20%',
+      },
+      {
+        name: 'All Weather',
+        summary: 'VTI 30% · TLT 40% · IEI 15% · GLD 7.5% · DBC 7.5%',
+      },
     ]);
-    expect(MODEL_PORTFOLIO_PRESETS.find((p) => p.id === 'sharper-and-calmer-rs')).toBeUndefined();
   });
 
   it('formats compact top-level allocation summaries for flat and nested portfolios', () => {
@@ -103,13 +120,14 @@ describe('MODEL_PORTFOLIO_PRESETS', () => {
   });
 
   it('converts presets into create-mode form state while preserving nested portfolios and strategies', () => {
-    const sc = MODEL_PORTFOLIO_PRESETS.find((p) => p.id === 'sharper-and-calmer')!;
-    const scForm = modelPresetToFormState(sc);
-    expect(scForm.mode).toEqual({ kind: 'create' });
-    expect(scForm.portfolioName).toBe('Sharper & Calmer');
-    expect(scForm.nativeStrategies).toEqual(sc.portfolio.strategies);
-    expect(scForm.rows).toHaveLength(6);
-    expect(scForm.rows[0]).toMatchObject({ kind: 'ticker', ticker: 'SPMO', weight: '30' });
+    const allWeather = MODEL_PORTFOLIO_PRESETS.find((p) => p.id === 'all-weather')!;
+    const awForm = modelPresetToFormState(allWeather);
+    expect(awForm.mode).toEqual({ kind: 'create' });
+    expect(awForm.portfolioName).toBe('All Weather');
+    expect(awForm.nativeStrategies).toEqual([]);
+    expect(awForm.rows).toHaveLength(5);
+    expect(awForm.rows[0]).toMatchObject({ kind: 'ticker', ticker: 'VTI', weight: '30' });
+    expect(awForm.rows[3]).toMatchObject({ kind: 'ticker', ticker: 'GLD', weight: '7.5' });
 
     const sleeve = normalizePortfolio({
       name: 'Sleeve A',
@@ -120,7 +138,7 @@ describe('MODEL_PORTFOLIO_PRESETS', () => {
       strategies: [{ kind: 'drift_band_rebalance', name: 'Drift Band ±5%', threshold_pct: 5 }],
     });
     const nestedPreset = {
-      ...sc,
+      ...allWeather,
       id: 'nested-example',
       name: 'Nested Example',
       portfolio: normalizePortfolio({
@@ -129,11 +147,13 @@ describe('MODEL_PORTFOLIO_PRESETS', () => {
           { kind: 'ticker', symbol: 'SPY', weight: 70 },
           { kind: 'portfolio', portfolio: sleeve, weight: 30 },
         ],
+        strategies: [{ kind: 'drift_band_rebalance', name: 'Drift Band ±3%', threshold_pct: 3 }],
       }),
     };
 
     // Without sleeve saved yet, the form row preserves it via embeddedPortfolio
     const formWithoutSaved = modelPresetToFormState(nestedPreset, []);
+    expect(formWithoutSaved.nativeStrategies).toEqual(nestedPreset.portfolio.strategies);
     const embeddedRow = formWithoutSaved.rows.find((r) => r.kind === 'portfolio');
     expect(embeddedRow).toBeDefined();
     expect(embeddedRow!.portfolioKey).toBe(portfolioKey(sleeve));
