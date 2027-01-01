@@ -330,10 +330,13 @@ export function BacktestWorkspace() {
 
                 <div className="flex w-full items-center justify-center md:justify-end">
                   <ExportBacktestMenu
-                    data={commonView}
+                    data={effectiveView ?? commonView}
                     hidden={hiddenSeries}
-                    benchmarkTicker={refBenchmark?.ticker ?? null}
-                    isMoneyWeighted={dcaChartMode === 'dollar' && Boolean(activeDcaSummary)}
+                    benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                    isMoneyWeighted={
+                      dcaChartMode === 'dollar' &&
+                      Boolean(effectiveView?.dca_summary ?? activeDcaSummary)
+                    }
                     rebalancePortfolio={selectedRebalancePortfolio}
                     priceFeedOverrides={priceFeedOverrides}
                   />
@@ -450,9 +453,9 @@ export function BacktestWorkspace() {
                     />
                     <ReturnsAnalysisCard
                       className="mt-3"
-                      data={chartView ?? commonView}
+                      data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
-                      selectedKey={selectedStrategy?.key ?? ''}
+                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
                     />
                     <CorrelationMatrixCard
                       className="mt-3"
@@ -461,9 +464,9 @@ export function BacktestWorkspace() {
                     />
                     <RollingMetricsCard
                       className="mt-3"
-                      data={chartView ?? commonView}
+                      data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
-                      benchmarkTicker={refBenchmark?.ticker ?? null}
+                      benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
                     />
                     <BacktestWindowStrip
                       startDate={commonView.start_date}
