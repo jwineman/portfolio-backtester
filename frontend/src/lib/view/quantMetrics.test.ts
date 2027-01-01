@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeCalendarYearReturns,
+  computeCorrelationBetaMatrix,
   computeDrawdownStats,
   computeMetricsFromValues,
   computeSeriesBetas,
@@ -162,5 +163,77 @@ describe('expanded summary metrics', () => {
     expect(betas.get('B')).toBe(1.0);
     expect(betas.get('DOUBLE')).toBeCloseTo(2.0, 12);
     expect(betas.get('INV')).toBeCloseTo(-1.0, 12);
+  });
+});
+
+describe('computeCorrelationBetaMatrix', () => {
+  it('computes daily pairwise correlations, directional betas, and avg off-diagonal corr', () => {
+    const b = [100, 102, 99, 101, 104];
+    const dbl = [100];
+    const inv = [100];
+    for (let i = 1; i < b.length; i++) {
+      const r = b[i] / b[i - 1] - 1;
+      dbl.push(dbl[i - 1] * (1 + 2 * r));
+      inv.push(inv[i - 1] * (1 - r));
+    }
+    const series = b.map((bv, idx) => ({
+      date: `2024-01-0${idx + 1}`,
+      benchmarks: { B: bv, DOUBLE: dbl[idx], INV: inv[idx] },
+    }));
+
+    const res = computeCorrelationBetaMatrix(series, ['B', 'DOUBLE', 'INV'], 'daily');
+    expect(res.sampleCount).toBe(4);
+    expect(res.correlations[0][0]).toBe(1.0);
+    expect(res.correlations[0][1]).toBeCloseTo(1.0, 10);
+    expect(res.correlations[0][2]).toBeCloseTo(-1.0, 10);
+    expect(res.correlations[1][2]).toBeCloseTo(-1.0, 10);
+
+    // Unique pairs (i < j): (+1) + (-1) + (-1) = -1 / 3
+    expect(res.avgPairwiseCorrelation).toBeCloseTo(-1 / 3, 10);
+
+    // Beta(DOUBLE vs B) = 2, Beta(B vs DOUBLE) = 0.5
+    expect(res.betas[1][0]).toBeCloseTo(2.0, 10);
+    expect(res.betas[0][1]).toBeCloseTo(0.5, 10);
+    expect(res.betas[2][0]).toBeCloseTo(-1.0, 10);
+  });
+
+  it('samples month-end closes for monthly frequency', () => {
+    const series = [
+      { date: '2024-01-15', benchmarks: { A: 99, B: 99 } },
+      { date: '2024-01-31', benchmarks: { A: 100, B: 100 } },
+      { date: '2024-02-15', benchmarks: { A: 120, B: 80 } },
+      { date: '2024-02-29', benchmarks: { A: 105, B: 102 } },
+      { date: '2024-03-28', benchmarks: { A: 100, B: 104 } },
+      { date: '2024-04-30', benchmarks: { A: 110, B: 108 } },
+    ];
+
+    const res = computeCorrelationBetaMatrix(series, ['A', 'B'], 'monthly');
+    expect(res.sampleCount).toBe(3);
+    expect(res.correlations[0][0]).toBe(1.0);
+    expect(res.correlations[1][1]).toBe(1.0);
+    expect(res.avgPairwiseCorrelation).not.toBeNull();
+  });
+
+  it('returns null avg correlation when fewer than 2 series or insufficient points', () => {
+    const single = computeCorrelationBetaMatrix(
+      [
+        { date: '2024-01-01', benchmarks: { A: 100 } },
+        { date: '2024-01-02', benchmarks: { A: 101 } },
+        { date: '2024-01-03', benchmarks: { A: 102 } },
+      ],
+      ['A'],
+      'daily'
+    );
+    expect(single.avgPairwiseCorrelation).toBeNull();
+
+    const short = computeCorrelationBetaMatrix(
+      [
+        { date: '2024-01-01', benchmarks: { A: 100, B: 100 } },
+        { date: '2024-01-02', benchmarks: { A: 101, B: 102 } },
+      ],
+      ['A', 'B'],
+      'daily'
+    );
+    expect(short.avgPairwiseCorrelation).toBeNull();
   });
 });
