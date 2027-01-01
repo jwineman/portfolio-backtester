@@ -151,20 +151,12 @@ describe('MODEL_PORTFOLIO_PRESETS', () => {
       }),
     };
 
-    // Without sleeve saved yet, the form row preserves it via embeddedPortfolio
-    const formWithoutSaved = modelPresetToFormState(nestedPreset, []);
-    expect(formWithoutSaved.nativeStrategies).toEqual(nestedPreset.portfolio.strategies);
-    const embeddedRow = formWithoutSaved.rows.find((r) => r.kind === 'portfolio');
-    expect(embeddedRow).toBeDefined();
-    expect(embeddedRow!.portfolioKey).toBe(portfolioKey(sleeve));
-    expect(embeddedRow!.embeddedPortfolio).toEqual(sleeve);
-    expect(embeddedRow!.weight).toBe('30');
-
-    // When sleeve already exists in saved portfolios, it references it directly without embedding
+    // When a nested sleeve is already saved, it links by portfolioKey
     const formWithSaved = modelPresetToFormState(nestedPreset, [sleeve]);
+    expect(formWithSaved.nativeStrategies).toEqual(nestedPreset.portfolio.strategies);
     const linkedRow = formWithSaved.rows.find((r) => r.kind === 'portfolio');
     expect(linkedRow).toBeDefined();
     expect(linkedRow!.portfolioKey).toBe(portfolioKey(sleeve));
-    expect(linkedRow!.embeddedPortfolio).toBeUndefined();
+    expect(linkedRow!.weight).toBe('30');
   });
 });

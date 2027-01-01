@@ -1,4 +1,5 @@
 import type { Portfolio, Strategy } from '../types';
+import { MODEL_PORTFOLIO_PRESETS } from './modelPresets';
 import {
   backtestKey,
   MAX_SAVED_PORTFOLIOS,
@@ -32,33 +33,23 @@ const DCA_100_WEEKLY: Strategy = {
 
 export const DEFAULT_STARTER_STRATEGIES: readonly Strategy[] = [DCA_100_WEEKLY];
 
-const CLASSIC_60_40_PORTFOLIO: Portfolio = {
-  name: 'Classic 60/40',
-  slices: [
-    { kind: 'ticker', symbol: 'SPY', weight: 60 },
-    { kind: 'ticker', symbol: 'BND', weight: 40 },
-  ],
-};
-
-const PERMANENT_PORTFOLIO: Portfolio = {
-  name: 'Permanent Portfolio',
-  slices: [
-    { kind: 'ticker', symbol: 'VTI', weight: 25 },
-    { kind: 'ticker', symbol: 'TLT', weight: 25 },
-    { kind: 'ticker', symbol: 'GLD', weight: 25 },
-    { kind: 'ticker', symbol: 'BIL', weight: 25 },
-  ],
-};
+function presetPortfolio(id: string): Portfolio {
+  const found = MODEL_PORTFOLIO_PRESETS.find((preset) => preset.id === id);
+  if (!found) {
+    throw new Error(`Missing required starter model preset: ${id}`);
+  }
+  return found.portfolio;
+}
 
 export const DEFAULT_STARTER_BACKTESTS: readonly StarterBacktestDef[] = [
   {
-    portfolio: CLASSIC_60_40_PORTFOLIO,
+    portfolio: presetPortfolio('classic-60-40'),
     overlayStrategies: [REBALANCE_YEARLY],
     benchmark_ticker: 'SPY',
     defaultSelected: true,
   },
   {
-    portfolio: PERMANENT_PORTFOLIO,
+    portfolio: presetPortfolio('permanent-portfolio'),
     overlayStrategies: [REBALANCE_YEARLY],
     benchmark_ticker: 'SPY',
   },
