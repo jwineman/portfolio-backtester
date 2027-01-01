@@ -12,6 +12,7 @@ import {
 } from 'recharts';
 import {
   computeRollingMetricSeries,
+  computeRollingReturnsSummary,
   resolveRollingBenchmarkTicker,
   ROLLING_WINDOW_OPTIONS,
   type RollingMetricKey,
@@ -160,6 +161,7 @@ export function RollingMetricsCard({
   const [expanded, setExpanded] = useState(false);
   const [metric, setMetric] = useState<RollingMetricKey>('cagr');
   const [windowMonths, setWindowMonths] = useState<RollingWindowMonths>(36);
+  const [summaryTicker, setSummaryTicker] = useState<string | null>(null);
 
   const activeMetric = METRIC_BY_KEY.get(metric) ?? METRIC_OPTIONS[0];
   const needsBenchmark = metric === 'beta' || metric === 'correlation';
@@ -167,6 +169,23 @@ export function RollingMetricsCard({
   const visibleEntries = useMemo(
     () => data.entries.filter((entry) => !hidden[entry.ticker]),
     [data.entries, hidden]
+  );
+
+  const resolvedSummaryEntry = useMemo(() => {
+    if (visibleEntries.length === 0) return null;
+    if (summaryTicker) {
+      const found = visibleEntries.find((entry) => entry.ticker === summaryTicker);
+      if (found) return found;
+    }
+    return visibleEntries[0];
+  }, [visibleEntries, summaryTicker]);
+
+  const summaryRows = useMemo(
+    () =>
+      resolvedSummaryEntry
+        ? computeRollingReturnsSummary(data.series, resolvedSummaryEntry.ticker)
+        : [],
+    [data.series, resolvedSummaryEntry]
   );
 
   const entryColors = useMemo(() => resolveEntryColors(data.entries), [data.entries]);
@@ -398,6 +417,138 @@ export function RollingMetricsCard({
                 </LineChart>
               </ResponsiveContainer>
             </div>
+          )}
+
+          {resolvedSummaryEntry && (
+            <section
+              aria-label="Rolling Returns Summary"
+              className="mt-4 border-t border-slate-800/80 pt-3.5"
+            >
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-[11px] font-semibold tracking-wide text-slate-200 uppercase">
+                    Rolling Returns Summary
+                  </h4>
+                  <p className="mt-0.5 text-[11px] text-slate-400">
+                    Annualized rolling CAGR distribution across holding horizons
+                  </p>
+                </div>
+
+                {visibleEntries.length > 1 ? (
+                  <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                    <span>Series</span>
+                    <select
+                      aria-label="Summary table series"
+                      value={resolvedSummaryEntry.ticker}
+                      onChange={(e) => setSummaryTicker(e.target.value)}
+                      className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-1 font-mono text-[11px] text-slate-200 focus:border-slate-500 focus:outline-none"
+                    >
+                      {visibleEntries.map((entry) => (
+                        <option key={entry.ticker} value={entry.ticker}>
+                          {entry.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-200">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: entryColors.get(resolvedSummaryEntry.ticker) ?? '#94a3b8',
+                      }}
+                    />
+                    {resolvedSummaryEntry.label}
+                  </span>
+                )}
+              </div>
+
+              <div className="overflow-x-auto rounded-lg border border-slate-800/70 bg-slate-950/40">
+                <table className="w-full min-w-[520px] border-collapse text-left font-mono text-[11px]">
+                  <thead>
+                    <tr className="border-b border-slate-800/80 bg-slate-900/50 text-[10px] tracking-wide text-slate-400 uppercase">
+                      <th className="px-3 py-2 font-semibold">Horizon</th>
+                      <th className="px-3 py-2 text-right font-semibold">Windows</th>
+                      <th className="px-3 py-2 text-right font-semibold">Worst</th>
+                      <th className="px-3 py-2 text-right font-semibold">Median</th>
+                      <th className="px-3 py-2 text-right font-semibold">Avg</th>
+                      <th className="px-3 py-2 text-right font-semibold">Best</th>
+                      <th className="px-3 py-2 text-right font-semibold">% Negative</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/50">
+                    {summaryRows.map((row) => {
+                      const unavailable = row.windowCount === 0;
+                      const signedColor = (value: number | null) =>
+                        value === null
+                          ? 'text-slate-600'
+                          : value >= 0
+                            ? 'text-emerald-300'
+                            : 'text-rose-300';
+                      return (
+                        <tr
+                          key={row.years}
+                          title={
+                            unavailable
+                              ? `Requires at least ${Math.round(row.years * 252) + 1} trading days of history`
+                              : undefined
+                          }
+                          className={
+                            unavailable
+                              ? 'text-slate-600 opacity-60'
+                              : 'transition hover:bg-slate-900/40'
+                          }
+                        >
+                          <td className="px-3 py-1.5 font-semibold text-slate-200">
+                            <span className={unavailable ? 'text-slate-500' : undefined}>
+                              {row.years}Y
+                            </span>
+                          </td>
+                          <td
+                            className={`px-3 py-1.5 text-right tabular-nums ${
+                              unavailable ? 'text-slate-600' : 'text-slate-300'
+                            }`}
+                          >
+                            {unavailable ? '—' : row.windowCount.toLocaleString('en-US')}
+                          </td>
+                          <td
+                            className={`px-3 py-1.5 text-right tabular-nums ${signedColor(row.min)}`}
+                          >
+                            {row.min === null ? '—' : formatPct(row.min, 2, true)}
+                          </td>
+                          <td
+                            className={`px-3 py-1.5 text-right tabular-nums ${signedColor(row.median)}`}
+                          >
+                            {row.median === null ? '—' : formatPct(row.median, 2, true)}
+                          </td>
+                          <td
+                            className={`px-3 py-1.5 text-right tabular-nums ${signedColor(row.mean)}`}
+                          >
+                            {row.mean === null ? '—' : formatPct(row.mean, 2, true)}
+                          </td>
+                          <td
+                            className={`px-3 py-1.5 text-right tabular-nums ${signedColor(row.max)}`}
+                          >
+                            {row.max === null ? '—' : formatPct(row.max, 2, true)}
+                          </td>
+                          <td
+                            className={`px-3 py-1.5 text-right tabular-nums ${
+                              row.pctNegative === null
+                                ? 'text-slate-600'
+                                : row.pctNegative > 0
+                                  ? 'text-rose-300'
+                                  : 'text-emerald-300'
+                            }`}
+                          >
+                            {row.pctNegative === null ? '—' : formatPct(row.pctNegative, 1)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </section>
           )}
         </div>
       )}

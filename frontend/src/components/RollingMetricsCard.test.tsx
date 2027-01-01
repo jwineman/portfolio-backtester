@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { CommonBacktestView, PerformanceMetrics } from '../types';
@@ -149,5 +149,127 @@ describe('RollingMetricsCard', () => {
     expect(
       screen.getByText(/add a benchmark series to compute rolling beta and correlation/i)
     ).toBeInTheDocument();
+  });
+
+  it('renders Rolling Returns Summary table with exact headers, dimmed unavailable rows, and series selector', async () => {
+    const user = userEvent.setup();
+    render(<RollingMetricsCard data={makeView(820)} hidden={{}} benchmarkTicker="SPY" />);
+
+    await user.click(screen.getByRole('button', { name: /rolling metrics/i }));
+
+    const section = screen.getByRole('region', { name: /rolling returns summary/i });
+    const table = within(section).getByRole('table');
+    const headers = within(table)
+      .getAllByRole('columnheader')
+      .map((th) => th.textContent);
+    expect(headers).toEqual([
+      'Horizon',
+      'Windows',
+      'Worst',
+      'Median',
+      'Avg',
+      'Best',
+      '% Negative',
+    ]);
+
+    // 1Y and 3Y have windows on 820 trading days; 5Y, 7Y, 10Y, 15Y are dimmed with em-dashes
+    const rows = within(table).getAllByRole('row').slice(1);
+    expect(rows).toHaveLength(6);
+    expect(within(rows[0]).getAllByRole('cell')[0]).toHaveTextContent('1Y');
+    expect(within(rows[0]).getAllByRole('cell')[1]).toHaveTextContent('568');
+    expect(within(rows[1]).getAllByRole('cell')[0]).toHaveTextContent('3Y');
+    expect(within(rows[1]).getAllByRole('cell')[1]).toHaveTextContent('64');
+    for (const [idx, label] of [
+      [2, '5Y'],
+      [3, '7Y'],
+      [4, '10Y'],
+      [5, '15Y'],
+    ] as const) {
+      const cells = within(rows[idx]).getAllByRole('cell');
+      expect(cells[0]).toHaveTextContent(label);
+      expect(rows[idx].className).toContain('opacity-60');
+      for (let c = 1; c < cells.length; c++) {
+        expect(cells[c]).toHaveTextContent('—');
+      }
+    }
+
+    // Multiple visible series -> selector defaults to first visible entry and switches table values
+    const select = within(section).getByRole('combobox', { name: /summary table series/i });
+    expect(select).toHaveValue('bt-1');
+    const btBest = within(rows[0]).getAllByRole('cell')[5].textContent;
+    expect(btBest).toMatch(/^[+-]\d+\.\d{2}%$/);
+
+    await user.selectOptions(select, 'SPY');
+    expect(select).toHaveValue('SPY');
+    const spyBest = within(within(table).getAllByRole('row')[1]).getAllByRole('cell')[5].textContent;
+    expect(spyBest).toMatch(/^[+-]\d+\.\d{2}%$/);
+    expect(spyBest).not.toBe(btBest);
+  });
+
+  it('hides the selector when only one series is visible, hides summary when none are visible, and keeps table on short chart windows', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <RollingMetricsCard data={makeView(820)} hidden={{ SPY: true }} benchmarkTicker="SPY" />
+    );
+
+    await user.click(screen.getByRole('button', { name: /rolling metrics/i }));
+    const section = screen.getByRole('region', { name: /rolling returns summary/i });
+    expect(within(section).queryByRole('combobox')).toBeNull();
+    expect(within(section).getByText('Test Portfolio')).toBeInTheDocument();
+
+    // Chart 60m empty state still keeps valid 1Y/3Y summary rows visible
+    await user.click(screen.getByRole('button', { name: /^60m$/i }));
+    expect(
+      screen.getByText(/shorter than the selected 60m \(1260-day\) rolling window/i)
+    ).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /rolling returns summary/i })).toBeInTheDocument();
+
+    // Zero visible series hides the summary table
+    rerender(
+      <RollingMetricsCard
+        data={makeView(820)}
+        hidden={{ 'bt-1': true, SPY: true }}
+        benchmarkTicker="SPY"
+      />
+    );
+    expect(screen.queryByRole('region', { name: /rolling returns summary/i })).toBeNull();
+  });
+
+  it('applies emerald styling to non-negative percentages and rose styling to negative percentages', async () => {
+    const user = userEvent.setup();
+    const view = makeView(300, false);
+    // Construct a series that drops sharply so 1Y rolling returns are negative
+    view.series = view.series.map((pt, i) => ({
+      ...pt,
+      benchmarks: { 'bt-1': 10000 * 0.999 ** i },
+    }));
+
+    render(<RollingMetricsCard data={view} hidden={{}} />);
+    await user.click(screen.getByRole('button', { name: /rolling metrics/i }));
+
+    const table = within(
+      screen.getByRole('region', { name: /rolling returns summary/i })
+    ).getByRole('table');
+    const firstRowCells = within(within(table).getAllByRole('row')[1]).getAllByRole('cell');
+    expect(firstRowCells[2].textContent).toMatch(/^-\d+\.\d{2}%$/);
+    expect(firstRowCells[2].className).toContain('text-rose-300');
+    expect(firstRowCells[6].textContent).toBe('100.0%');
+    expect(firstRowCells[6].className).toContain('text-rose-300');
+
+    // Positive series gets emerald signed returns and 0.0% negative
+    const upView = makeView(300, false);
+    upView.series = upView.series.map((pt, i) => ({
+      ...pt,
+      benchmarks: { 'bt-1': 10000 * 1.001 ** i },
+    }));
+    render(<RollingMetricsCard data={upView} hidden={{}} />);
+    const toggles = screen.getAllByRole('button', { name: /rolling metrics/i });
+    await user.click(toggles[1]);
+    const tables = screen.getAllByRole('table');
+    const upCells = within(within(tables[1]).getAllByRole('row')[1]).getAllByRole('cell');
+    expect(upCells[2].textContent).toMatch(/^\+\d+\.\d{2}%$/);
+    expect(upCells[2].className).toContain('text-emerald-300');
+    expect(upCells[6].textContent).toBe('0.0%');
+    expect(upCells[6].className).toContain('text-emerald-300');
   });
 });

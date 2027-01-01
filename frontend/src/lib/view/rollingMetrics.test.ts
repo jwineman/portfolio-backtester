@@ -3,6 +3,8 @@ import type { ChartPoint, PerformanceMetrics, SeriesEntry } from '../../types';
 import { computeMetricsFromValues } from './quantMetrics';
 import {
   computeRollingMetricSeries,
+  computeRollingReturnsSummary,
+  DEFAULT_ROLLING_SUMMARY_HORIZONS,
   resolveRollingBenchmarkTicker,
   windowMonthsToTradingDays,
 } from './rollingMetrics';
@@ -239,5 +241,143 @@ describe('rollingMetrics', () => {
     expect(res.hasSufficientHistory).toBe(true);
     expect(res.benchmarkTicker).toBeNull();
     expect(res.points).toEqual([]);
+  });
+
+  describe('computeRollingReturnsSummary', () => {
+    it('computes default horizons [1,3,5,7,10,15] and nulls out horizons longer than history', () => {
+      const count = 800; // covers 1Y (252) and 3Y (756), too short for 5Y+
+      const series = makeSeries(count, (i, prev) => {
+        if (i === 0) return { SPY: 100 };
+        const r = Math.sin(i * 0.03) * 0.004 + 0.0003;
+        return { SPY: prev.SPY * (1 + r) };
+      });
+
+      const rows = computeRollingReturnsSummary(series, 'SPY');
+      expect(rows.map((r) => r.years)).toEqual([...DEFAULT_ROLLING_SUMMARY_HORIZONS]);
+
+      // 1Y and 3Y populated
+      expect(rows[0].windowCount).toBe(count - 252);
+      expect(rows[1].windowCount).toBe(count - 756);
+      for (const row of rows.slice(0, 2)) {
+        expect(row.min).not.toBeNull();
+        expect(row.median).not.toBeNull();
+        expect(row.mean).not.toBeNull();
+        expect(row.max).not.toBeNull();
+        expect(row.pctNegative).not.toBeNull();
+        expect(row.min!).toBeLessThanOrEqual(row.median!);
+        expect(row.median!).toBeLessThanOrEqual(row.max!);
+      }
+
+      // 5Y, 7Y, 10Y, 15Y unavailable
+      for (const row of rows.slice(2)) {
+        expect(row).toEqual({
+          years: row.years,
+          windowCount: 0,
+          min: null,
+          median: null,
+          mean: null,
+          max: null,
+          pctNegative: null,
+        });
+      }
+    });
+
+    it('matches computeRollingMetricSeries CAGR distribution exactly for even and odd window counts', () => {
+      // 255 -> 3 windows (odd) for 1Y; 256 -> 4 windows (even) for 1Y
+      const buildOscillating = (count: number) =>
+        makeSeries(count, (i, prev) => {
+          if (i === 0) return { A: 100 };
+          const r = i < 2 ? -0.02 : 0.001 + (i % 5) * 0.0004;
+          return { A: prev.A * (1 + r) };
+        });
+
+      for (const count of [255, 256]) {
+        const series = buildOscillating(count);
+        const [row] = computeRollingReturnsSummary(series, 'A', [1]);
+        const ref = computeRollingMetricSeries(series, ['A'], 'cagr', 12, 0).points
+          .map((p) => p.values.A as number)
+          .sort((a, b) => a - b);
+
+        expect(row.windowCount).toBe(ref.length);
+        expect(row.min).toBeCloseTo(ref[0], 12);
+        expect(row.max).toBeCloseTo(ref[ref.length - 1], 12);
+        const expectedMean = ref.reduce((s, v) => s + v, 0) / ref.length;
+        expect(row.mean).toBeCloseTo(expectedMean, 12);
+        const mid = Math.floor(ref.length / 2);
+        const expectedMedian = ref.length % 2 === 1 ? ref[mid] : (ref[mid - 1] + ref[mid]) / 2;
+        expect(row.median).toBeCloseTo(expectedMedian, 12);
+        const expectedNeg = ref.filter((v) => v < 0).length / ref.length;
+        expect(row.pctNegative).toBeCloseTo(expectedNeg, 12);
+      }
+    });
+
+    it('computes exact pctNegative fraction when some windows are negative and 0 when all positive', () => {
+      // Positive drift: all 1Y windows positive
+      const upSeries = makeSeries(262, (i) => ({ UP: 100 * 1.001 ** i }));
+      const [upRow] = computeRollingReturnsSummary(upSeries, 'UP', [1]);
+      expect(upRow.windowCount).toBe(10);
+      expect(upRow.pctNegative).toBe(0);
+      expect(upRow.min!).toBeGreaterThan(0);
+
+      // Sharp rise then crash so later 1Y windows end below start while early ones stay positive
+      const mixedSeries = makeSeries(262, (i) => {
+        if (i < 5) return { MIX: 100 };
+        if (i < 257) return { MIX: 120 };
+        return { MIX: 80 };
+      });
+      const [mixedRow] = computeRollingReturnsSummary(mixedSeries, 'MIX', [1]);
+      expect(mixedRow.windowCount).toBe(10);
+      // Windows ending at i=252..256 (5 windows): 120/100 > 1 (positive)
+      // Windows ending at i=257..261 (5 windows): 80/100 or 80/120 < 1 (negative)
+      expect(mixedRow.pctNegative).toBeCloseTo(0.5, 12);
+      expect(mixedRow.min!).toBeLessThan(0);
+      expect(mixedRow.max!).toBeGreaterThan(0);
+    });
+
+    it('skips missing leading observations and returns empty stats for unknown tickers', () => {
+      const series = makeSeries(280, (i) => {
+        const pt: Record<string, number> = { FULL: 100 + i * 0.2 };
+        if (i >= 15) pt.LATE = 100 + (i - 15) * 0.2;
+        return pt;
+      });
+
+      const [lateRow] = computeRollingReturnsSummary(series, 'LATE', [1]);
+      expect(lateRow.windowCount).toBe(280 - 15 - 252);
+
+      const [missingRow] = computeRollingReturnsSummary(series, 'MISSING', [1]);
+      expect(missingRow).toEqual({
+        years: 1,
+        windowCount: 0,
+        min: null,
+        median: null,
+        mean: null,
+        max: null,
+        pctNegative: null,
+      });
+    });
+
+    it('supports empty series and custom horizons', () => {
+      const rows = computeRollingReturnsSummary([], 'SPY', [1, 2]);
+      expect(rows).toEqual([
+        {
+          years: 1,
+          windowCount: 0,
+          min: null,
+          median: null,
+          mean: null,
+          max: null,
+          pctNegative: null,
+        },
+        {
+          years: 2,
+          windowCount: 0,
+          min: null,
+          median: null,
+          mean: null,
+          max: null,
+          pctNegative: null,
+        },
+      ]);
+    });
   });
 });
