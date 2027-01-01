@@ -7,6 +7,65 @@ import type { BacktestRequest, BacktestResponse } from '../types';
 
 export const BACKTESTER_WASM_URL = '/backtester_wasm.wasm';
 const DEFAULT_CALL_TIMEOUT_MS = 15_000;
+const OPTIMIZER_TIMEOUT_MS = 60_000;
+
+export interface WeightBound {
+  min_pct: number;
+  max_pct: number;
+}
+
+export interface OptimizeRequest {
+  base_request: BacktestRequest;
+  bounds: WeightBound[];
+  sample_count: number;
+  seed?: number;
+  step_pct: number;
+  include_overlays: boolean;
+}
+
+export interface OptimizeSleeveInfo {
+  index: number;
+  label: string;
+  kind: 'ticker' | 'portfolio';
+  current_weight_pct: number;
+  min_pct: number;
+  max_pct: number;
+}
+
+export interface OptimizePoint {
+  weights_pct: number[];
+  cagr: number;
+  volatility: number;
+  max_drawdown: number;
+  sharpe: number;
+  calmar: number;
+  sharpe_calmar: number;
+  final_value: number;
+}
+
+export interface OptimizeOptima {
+  max_sharpe: OptimizePoint;
+  min_vol: OptimizePoint;
+  max_calmar: OptimizePoint;
+  max_sharpe_calmar: OptimizePoint;
+}
+
+export interface OptimizeResponse {
+  sleeves: OptimizeSleeveInfo[];
+  start_date: string;
+  end_date: string;
+  trading_days: number;
+  years: number;
+  risk_free_rate_pct: number;
+  has_risk_parity_overlay: boolean;
+  effective_overlays_included: boolean;
+  rebalance_label: string;
+  current: OptimizePoint;
+  optima: OptimizeOptima;
+  samples: OptimizePoint[];
+  vol_frontier: OptimizePoint[];
+  dd_frontier: OptimizePoint[];
+}
 
 interface WorkerReply {
   id: number;
@@ -222,6 +281,36 @@ export class WasmEngineClient {
     });
     return {
       response: res.data as BacktestResponse,
+      elapsedMs: res.elapsedMs,
+    };
+  }
+
+  /**
+   * Executes the constrained Portfolio Optimizer locally inside the Web Worker via `wasm-core`.
+   */
+  async runLocalOptimizer(
+    req: OptimizeRequest,
+    signal?: AbortSignal
+  ): Promise<{ response: OptimizeResponse; elapsedMs: number }> {
+    await this.ensureSnapshotLoaded(
+      {
+        portfolio: req.base_request.portfolio,
+        risk_free_rate: req.base_request.risk_free_rate,
+        include_benchmarks: false,
+        price_feeds: req.base_request.price_feeds,
+      },
+      signal
+    );
+    const res = await this.postToWorker(
+      {
+        type: 'optimize',
+        requestJson: JSON.stringify(req),
+      },
+      undefined,
+      OPTIMIZER_TIMEOUT_MS
+    );
+    return {
+      response: res.data as OptimizeResponse,
       elapsedMs: res.elapsedMs,
     };
   }

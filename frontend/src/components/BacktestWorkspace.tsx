@@ -9,7 +9,14 @@ import {
 } from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBacktestWorkspace } from '../context/BacktestWorkspaceContext';
-import { pathForBacktestTab, type BacktestTab } from '../lib/chartUrlState';
+import {
+  pathForBacktestTab,
+  type BacktestTab,
+} from '../lib/chartUrlState';
+import { resolveBacktestBenchmarkTicker, type Backtest } from '../lib/domain/backtest';
+import { makePortfolioFormRowId, type PortfolioFormRow } from '../lib/portfolioFormState';
+import { portfolioKey } from '../lib/domain/portfolio';
+import type { Portfolio } from '../types';
 import {
   buildDailyCpiInterpolator,
   computeCumulativeInflation,
@@ -37,6 +44,7 @@ import { FactorRegressionCard } from './FactorRegressionCard';
 import { MetricsTable } from './MetricsTable';
 import { MonteCarloCard } from './MonteCarloCard';
 import { PortfolioBuilder } from './PortfolioBuilder';
+import { PortfolioOptimizerCard } from './PortfolioOptimizerCard';
 import { RebalanceHistory } from './RebalanceHistory';
 import { RebalanceSensitivityCard } from './RebalanceSensitivityCard';
 import { ReturnsAnalysisCard } from './ReturnsAnalysisCard';
@@ -127,6 +135,42 @@ export function BacktestWorkspace() {
       mountedRef.current = false;
     };
   }, []);
+
+  const handleLoadOptimizedPortfolio = useCallback(
+    (draft: Portfolio, sourceBacktest: Backtest) => {
+      const rows: PortfolioFormRow[] = draft.slices.map((slice) => {
+        if (slice.kind === 'ticker') {
+          return {
+            id: makePortfolioFormRowId(),
+            kind: 'ticker',
+            ticker: slice.symbol,
+            weight: String(Number(slice.weight.toFixed(4))),
+          };
+        }
+        return {
+          id: makePortfolioFormRowId(),
+          kind: 'portfolio',
+          ticker: slice.portfolio.name,
+          portfolioKey: portfolioKey(slice.portfolio),
+          weight: String(Number(slice.weight.toFixed(4))),
+        };
+      });
+      actions.setPortfolioFormState({
+        mode: { kind: 'create' },
+        portfolioName: draft.name,
+        rows,
+        nativeStrategies: draft.strategies ?? [],
+      });
+      actions.setConfig((prev) => ({
+        ...prev,
+        benchmarkTicker: resolveBacktestBenchmarkTicker(sourceBacktest),
+        initialCapital: String(sourceBacktest.initial_capital),
+        riskFreeRate: sourceBacktest.risk_free_rate,
+      }));
+      actions.handleOpenCreateBacktest();
+    },
+    [actions]
+  );
 
   const handleChangeInflationMode = useCallback(
     (nextMode: InflationMode) => {
@@ -655,6 +699,16 @@ export function BacktestWorkspace() {
                     initialCapital={Number(config.initialCapital) || commonView.initial_capital}
                     riskFreeRate={config.riskFreeRate}
                     onSaveStrategy={actions.handleSaveStrategy}
+                  />
+                  <PortfolioOptimizerCard
+                    backtests={state.backtests}
+                    selectedKey={effectiveSelectedStrategy?.key ?? null}
+                    startDate={chartDateRange.startDate || null}
+                    endDate={chartDateRange.endDate || null}
+                    priceFeedOverrides={priceFeedOverrides}
+                    initialCapital={Number(config.initialCapital) || commonView.initial_capital}
+                    riskFreeRate={config.riskFreeRate}
+                    onLoadPortfolio={handleLoadOptimizedPortfolio}
                   />
                   {selectedRebalancePortfolio && (
                     <Suspense fallback={<SectionLoadingFallback />}>

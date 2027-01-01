@@ -8,6 +8,7 @@ pub mod fees;
 pub mod market_data;
 pub mod models;
 pub mod onchain;
+pub mod optimizer;
 pub mod portfolio;
 pub mod price_table;
 pub mod strategy;

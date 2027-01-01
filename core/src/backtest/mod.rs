@@ -1276,3 +1276,450 @@ fn compact_strategy_telemetry(
         .filter_map(|(i, pt)| final_keep[i].then_some(pt))
         .collect()
 }
+
+/// Pre-aligned, immutable simulation context built once per optimizer run so thousands of
+/// candidate weight vectors reuse the exact same [`PriceTable`], dividend map, risk-free schedule,
+/// and daily simulation rules with zero repeated date parsing or allocation alignment.
+pub(crate) struct PreparedSimulation {
+    initial_capital: f64,
+    common_dates: Vec<String>,
+    sim_start_idx: usize,
+    price_table: PriceTable,
+    cpi_scale: Option<Vec<f64>>,
+    daily_rf_pcts: Vec<f64>,
+    effective_rf_pct: f64,
+    ticker_div_yields: HashMap<String, HashMap<String, f64>>,
+    years: f64,
+}
+
+impl PreparedSimulation {
+    pub(crate) fn build(
+        req: &BacktestRequest,
+        template_spec: &Portfolio,
+        rf_schedule: &RiskFreeSchedule<'_>,
+        market_data: &MarketData,
+        cpi_points: Option<&[(String, f64)]>,
+    ) -> Result<Self, BacktestError> {
+        let bars_by_ticker = &market_data.bars_by_ticker;
+        let leaf_tickers = template_spec.leaf_tickers();
+        if leaf_tickers.is_empty() {
+            return Err(BacktestError::Validation(
+                "Portfolio must reference at least one ticker.".to_string(),
+            ));
+        }
+
+        let mut youngest_start = String::new();
+        let mut earliest_end: Option<String> = None;
+        let mut price_maps: HashMap<&str, HashMap<&str, f64>> =
+            HashMap::with_capacity(leaf_tickers.len());
+        let mut portfolio_date_sets: Vec<HashSet<&str>> = Vec::with_capacity(leaf_tickers.len());
+        let mut ticker_first_dates: Vec<&str> = Vec::with_capacity(leaf_tickers.len());
+
+        for ticker in &leaf_tickers {
+            let bars = bars_by_ticker.get(ticker).ok_or_else(|| {
+                BacktestError::InsufficientData(format!("No price data loaded for '{ticker}'"))
+            })?;
+            let (Some(first_bar), Some(last_bar)) = (bars.first(), bars.last()) else {
+                return Err(BacktestError::InsufficientData(format!(
+                    "Insufficient historical data for '{ticker}' (only {} daily bars).",
+                    bars.len()
+                )));
+            };
+            if bars.len() < 2 {
+                return Err(BacktestError::InsufficientData(format!(
+                    "Insufficient historical data for '{ticker}' (only {} daily bars).",
+                    bars.len()
+                )));
+            }
+            let first = first_bar.date.as_str();
+            let last = last_bar.date.as_str();
+            if youngest_start.is_empty() || first > youngest_start.as_str() {
+                youngest_start = first.to_string();
+            }
+            match &earliest_end {
+                None => earliest_end = Some(last.to_string()),
+                Some(cur) if last < cur.as_str() => earliest_end = Some(last.to_string()),
+                _ => {}
+            }
+            let mut map = HashMap::with_capacity(bars.len());
+            let mut date_set = HashSet::with_capacity(bars.len());
+            for bar in bars {
+                let d = bar.date.as_str();
+                map.insert(d, bar.adj_close);
+                date_set.insert(d);
+            }
+            price_maps.insert(ticker.as_str(), map);
+            portfolio_date_sets.push(date_set);
+            ticker_first_dates.push(first);
+        }
+
+        let mut effective_start = youngest_start;
+        if let Some(parsed) = parse_optional_date(req.start_date.as_deref(), "start_date")? {
+            let normalized = parsed.format("%Y-%m-%d").to_string();
+            if normalized.as_str() > effective_start.as_str() {
+                effective_start = normalized;
+            }
+        }
+        let mut effective_end = earliest_end.unwrap_or_default();
+        if let Some(parsed) = parse_optional_date(req.end_date.as_deref(), "end_date")? {
+            let normalized = parsed.format("%Y-%m-%d").to_string();
+            if normalized.as_str() < effective_end.as_str() {
+                effective_end = normalized;
+            }
+        }
+
+        let mut common_dates: Vec<String> = portfolio_date_sets[0]
+            .iter()
+            .copied()
+            .filter(|&d| {
+                d >= effective_start.as_str()
+                    && d <= effective_end.as_str()
+                    && portfolio_date_sets[1..].iter().all(|set| set.contains(d))
+            })
+            .map(str::to_string)
+            .collect();
+        common_dates.sort();
+
+        let (Some(actual_start), Some(actual_end)) =
+            (common_dates.first().cloned(), common_dates.last().cloned())
+        else {
+            return Err(BacktestError::InsufficientData(format!(
+                "Not enough overlapping trading days between {effective_start} and {effective_end}."
+            )));
+        };
+        if common_dates.len() < 2 {
+            return Err(BacktestError::InsufficientData(format!(
+                "Not enough overlapping trading days between {effective_start} and {effective_end}."
+            )));
+        }
+
+        let d0 = parse_iso_date(&actual_start, "cached start_date")?;
+        let d1 = parse_iso_date(&actual_end, "cached end_date")?;
+        let years = ((d1 - d0).num_days().max(1) as f64) / 365.25;
+
+        let mut pre_candidates = std::collections::BTreeSet::new();
+        for set in &portfolio_date_sets {
+            for &d in set {
+                if d < actual_start.as_str() {
+                    pre_candidates.insert(d);
+                }
+            }
+        }
+        let mut pre_dates: Vec<String> = pre_candidates
+            .into_iter()
+            .filter(|&d| {
+                let mut active_count = 0usize;
+                for (&first_d, set) in ticker_first_dates.iter().zip(portfolio_date_sets.iter()) {
+                    if first_d <= d {
+                        active_count += 1;
+                        if !set.contains(d) {
+                            return false;
+                        }
+                    }
+                }
+                active_count > 0
+            })
+            .map(str::to_string)
+            .collect();
+        let max_pre = crate::strategy::MAX_LOOKBACK_DAYS + 5;
+        if pre_dates.len() > max_pre {
+            pre_dates.drain(0..(pre_dates.len() - max_pre));
+        }
+
+        let sim_start_idx = pre_dates.len();
+        let mut all_dates = Vec::with_capacity(sim_start_idx + common_dates.len());
+        all_dates.extend(pre_dates);
+        all_dates.extend(common_dates.iter().cloned());
+
+        let common_date_set: HashSet<&str> = common_dates.iter().map(String::as_str).collect();
+        let ticker_div_yields: HashMap<String, HashMap<String, f64>> = leaf_tickers
+            .iter()
+            .filter_map(|ticker| {
+                let bars = bars_by_ticker.get(ticker.as_str())?;
+                let yields: HashMap<String, f64> = extract_daily_dividend_yields(
+                    bars.iter()
+                        .filter(|b| common_date_set.contains(b.date.as_str())),
+                )
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect();
+                Some((ticker.clone(), yields))
+            })
+            .collect();
+
+        let all_naive_dates: Vec<NaiveDate> = all_dates
+            .iter()
+            .map(|d| parse_iso_date(d, "date"))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        let mut table_entries: Vec<(String, Vec<f64>, Vec<f64>)> =
+            Vec::with_capacity(leaf_tickers.len());
+        for ticker in &leaf_tickers {
+            let mut vec = Vec::with_capacity(all_dates.len());
+            let mut val_vec = Vec::with_capacity(all_dates.len());
+            let map = price_maps.get(ticker.as_str()).ok_or_else(|| {
+                BacktestError::InsufficientData(format!("No price data loaded for '{ticker}'"))
+            })?;
+            let div_map = ticker_div_yields.get(ticker.as_str());
+            let mut ex_div_factor = 1.0;
+            for (idx, date) in all_dates.iter().enumerate() {
+                if idx < sim_start_idx {
+                    vec.push(map.get(date.as_str()).copied().unwrap_or(f64::NAN));
+                    val_vec.push(f64::NAN);
+                } else {
+                    let p = map.get(date.as_str()).copied().ok_or_else(|| {
+                        BacktestError::MissingPrice {
+                            ticker: ticker.clone(),
+                            date: date.clone(),
+                        }
+                    })?;
+                    if idx > sim_start_idx
+                        && let Some(&y) = div_map.and_then(|m| m.get(date.as_str()))
+                        && y > 0.0
+                        && y < 1.0
+                    {
+                        ex_div_factor *= 1.0 - y;
+                    }
+                    vec.push(p);
+                    val_vec.push(p * ex_div_factor);
+                }
+            }
+            table_entries.push((ticker.clone(), vec, val_vec));
+        }
+
+        let leaf_set: HashSet<&str> = leaf_tickers.iter().map(String::as_str).collect();
+        for ticker in template_spec.signal_tickers() {
+            if leaf_set.contains(ticker.as_str()) {
+                continue;
+            }
+            let Some(bars) = bars_by_ticker.get(&ticker) else {
+                continue;
+            };
+            let mut map = HashMap::with_capacity(bars.len());
+            for bar in bars {
+                map.insert(bar.date.as_str(), bar.adj_close);
+            }
+            let vec: Vec<f64> = all_dates
+                .iter()
+                .map(|d| map.get(d.as_str()).copied().unwrap_or(f64::NAN))
+                .collect();
+            let val_vec = vec![f64::NAN; all_dates.len()];
+            table_entries.push((ticker, vec, val_vec));
+        }
+
+        let price_table = PriceTable::new(all_naive_dates, table_entries);
+        let cpi_scale =
+            cpi_points.and_then(|pts| build_cpi_scale(price_table.dates(), sim_start_idx, pts));
+        let daily_rf_pcts = rf_schedule.daily_rates_for_dates(&common_dates);
+        let effective_rf_pct = if daily_rf_pcts.is_empty() {
+            rf_schedule.fallback_pct()
+        } else {
+            daily_rf_pcts.iter().sum::<f64>() / (daily_rf_pcts.len() as f64)
+        };
+
+        Ok(Self {
+            initial_capital: req.initial_capital,
+            common_dates,
+            sim_start_idx,
+            price_table,
+            cpi_scale,
+            daily_rf_pcts,
+            effective_rf_pct,
+            ticker_div_yields,
+            years,
+        })
+    }
+
+    pub(crate) fn start_date(&self) -> &str {
+        self.common_dates.first().map(String::as_str).unwrap_or("")
+    }
+
+    pub(crate) fn end_date(&self) -> &str {
+        self.common_dates.last().map(String::as_str).unwrap_or("")
+    }
+
+    pub(crate) fn trading_days(&self) -> usize {
+        self.common_dates.len()
+    }
+
+    pub(crate) fn years(&self) -> f64 {
+        self.years
+    }
+
+    pub(crate) fn effective_rf_pct(&self) -> f64 {
+        self.effective_rf_pct
+    }
+
+    pub(crate) fn evaluate_twr_metrics(
+        &self,
+        spec: &Portfolio,
+    ) -> Result<PerformanceMetrics, BacktestError> {
+        let p0 = self.price_table.day_valuation_map(self.sim_start_idx);
+        let mut portfolio = Account::from_portfolio_indexed(
+            spec,
+            self.initial_capital,
+            &self.price_table,
+            self.sim_start_idx,
+            &self.common_dates[0],
+        )?;
+        let initial_leaf_shares = portfolio.leaf_shares();
+        let start_naive = self.price_table.dates()[self.sim_start_idx];
+        let mut tax_tracker = portfolio
+            .policies
+            .tax_drag
+            .clone()
+            .map(|cfg| tax::AnnualTaxTracker::new(cfg, start_naive, &initial_leaf_shares, &p0));
+
+        let n = self.common_dates.len();
+        let mut dollar_values = Vec::with_capacity(n);
+        let mut twr_values = Vec::with_capacity(n);
+        let mut running_twr_peak = self.initial_capital;
+        let mut liquidated = false;
+        let has_any_divs = !self.ticker_div_yields.is_empty();
+
+        for (day_idx, date) in self.common_dates.iter().enumerate() {
+            let full_idx = self.sim_start_idx + day_idx;
+            let step_date = self.price_table.dates()[full_idx];
+            let day_prices = self.price_table.day_valuation(full_idx);
+
+            if liquidated {
+                dollar_values.push(0.0);
+                twr_values.push(0.0);
+                continue;
+            }
+
+            if day_idx > 0 {
+                let overnight_rf_pct = self.daily_rf_pcts[day_idx - 1];
+                let daily_rf = (overnight_rf_pct / 100.0) / TRADING_DAYS_PER_YEAR;
+                portfolio = portfolio.accrue_cash(daily_rf);
+
+                if portfolio.total_cash() < -DOLLAR_EPSILON
+                    && portfolio.total_value(&day_prices, date)? <= DOLLAR_EPSILON
+                {
+                    liquidated = true;
+                    portfolio = portfolio.liquidate_to_zero();
+                    dollar_values.push(0.0);
+                    twr_values.push(0.0);
+                    continue;
+                }
+
+                if has_any_divs {
+                    let day_div_yields: BTreeMap<String, f64> = self
+                        .ticker_div_yields
+                        .iter()
+                        .filter_map(|(ticker, yields)| {
+                            let &y = yields.get(date.as_str())?;
+                            (y > 0.0 && y < 1.0).then(|| (ticker.clone(), y))
+                        })
+                        .collect();
+                    if !day_div_yields.is_empty() {
+                        let before_shares = tax_tracker.as_ref().map(|_| portfolio.leaf_shares());
+                        let (next_portfolio, gross_dividends) = portfolio
+                            .apply_dividends_with_total(&day_prices, &day_div_yields, date)?;
+                        portfolio = next_portfolio;
+                        if let (Some(tracker), Some(before)) =
+                            (tax_tracker.as_mut(), before_shares.as_ref())
+                        {
+                            let div_trades = Account::diff_trades_from_shares(
+                                before,
+                                &portfolio,
+                                &day_prices,
+                                date,
+                            )?;
+                            tracker.record_dividends(step_date, gross_dividends);
+                            tracker.record_trades(step_date, &div_trades);
+                        }
+                    }
+                }
+
+                if let Some(tracker) = tax_tracker.as_mut()
+                    && let Some(bill) = tracker.settle_due_tax(step_date)
+                {
+                    let before_val = portfolio.total_value(&day_prices, date)?;
+                    if before_val > DOLLAR_EPSILON {
+                        let before_shares = portfolio.leaf_shares();
+                        portfolio = portfolio.pay_tax(bill.total_tax, &day_prices, date)?;
+                        let after_val = portfolio.total_value(&day_prices, date)?;
+                        let actual_paid = (before_val - after_val).max(0.0);
+                        if actual_paid > REPORTABLE_DOLLAR_EPSILON {
+                            tracker.record_paid(&bill, actual_paid);
+                            let tax_trades = Account::diff_trades_from_shares(
+                                &before_shares,
+                                &portfolio,
+                                &day_prices,
+                                date,
+                            )?;
+                            tracker.record_trades(step_date, &tax_trades);
+                        }
+                    }
+                }
+            }
+
+            let pre_flow_twr_drawdown_pct = if day_idx == 0 {
+                0.0
+            } else {
+                let prev_dollar = dollar_values[day_idx - 1];
+                let prev_twr = twr_values[day_idx - 1];
+                let pre_flow_val = portfolio.total_value(&day_prices, date)?;
+                let pre_flow_twr = if prev_dollar > DOLLAR_EPSILON {
+                    (prev_twr * (pre_flow_val / prev_dollar)).max(0.0)
+                } else {
+                    prev_twr
+                };
+                if pre_flow_twr > running_twr_peak {
+                    running_twr_peak = pre_flow_twr;
+                }
+                if running_twr_peak > 0.0 {
+                    (((running_twr_peak - pre_flow_twr) / running_twr_peak) * 100.0).max(0.0)
+                } else {
+                    0.0
+                }
+            };
+
+            let ctx = MarketContext {
+                day_index: full_idx,
+                sim_start_index: self.sim_start_idx,
+                dates: self.price_table.dates(),
+                prices: &self.price_table,
+                cpi_scale: self.cpi_scale.as_deref(),
+                twr_drawdown_pct: pre_flow_twr_drawdown_pct,
+            };
+            let (account, plan) = apply_strategies_recursive(portfolio, &ctx);
+            let cash_flow = plan.cash_flow();
+            let current_val = account.total_value(&day_prices, date)?;
+            dollar_values.push(current_val);
+
+            let twr_val = if day_idx == 0 {
+                self.initial_capital
+            } else {
+                let prev_dollar = dollar_values[day_idx - 1];
+                let prev_twr = twr_values[day_idx - 1];
+                if prev_dollar > DOLLAR_EPSILON {
+                    let pre_flow_val = (current_val - cash_flow).max(0.0);
+                    let daily_ret = (pre_flow_val / prev_dollar) - 1.0;
+                    (prev_twr * (1.0 + daily_ret)).max(0.0)
+                } else {
+                    prev_twr
+                }
+            };
+            twr_values.push(twr_val);
+
+            portfolio = if plan.needs_rebalance() || current_val <= DOLLAR_EPSILON {
+                let next_account = plan.execute(&account, &day_prices, date)?;
+                if let Some(tracker) = tax_tracker.as_mut() {
+                    let trades = Account::diff_trades(&account, &next_account, &day_prices, date)?;
+                    if !trades.is_empty() {
+                        tracker.record_trades(step_date, &trades);
+                    }
+                }
+                next_account
+            } else {
+                account
+            };
+        }
+
+        let MetricsOutput { metrics, .. } =
+            compute_metrics_with_rf(&self.common_dates, &twr_values, &self.daily_rf_pcts)?;
+        Ok(metrics)
+    }
+}

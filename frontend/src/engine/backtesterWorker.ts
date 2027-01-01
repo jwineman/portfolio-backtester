@@ -14,6 +14,7 @@ interface WasmExports {
   wasm_result_len: () => number;
   wasm_load_snapshot: (ptr: number, len: number) => number;
   wasm_run_backtest: (ptr: number, len: number) => number;
+  wasm_run_optimizer: (ptr: number, len: number) => number;
 }
 
 type WorkerRequest =
@@ -26,6 +27,11 @@ type WorkerRequest =
   | {
       id: number;
       type: 'backtest';
+      requestJson: string;
+    }
+  | {
+      id: number;
+      type: 'optimize';
       requestJson: string;
     };
 
@@ -85,6 +91,13 @@ function invokeWithBytes(
   }
 }
 
+function exportsOrThrow(): WasmExports {
+  if (!wasmExports) {
+    throw new Error('WASM engine is not initialized with a price snapshot');
+  }
+  return wasmExports;
+}
+
 async function ensureWasm(wasmUrl: string): Promise<WasmExports> {
   if (wasmExports && loadedWasmUrl === wasmUrl) {
     return wasmExports;
@@ -124,7 +137,20 @@ self.addEventListener('message', (event: MessageEvent<WorkerRequest>) => {
           throw new Error('WASM engine is not initialized with a price snapshot');
         }
         const reqBytes = textEncoder.encode(msg.requestJson);
-        const data = invokeWithBytes(wasmExports, wasmExports.wasm_run_backtest, reqBytes);
+        const data = invokeWithBytes(exportsOrThrow(), exportsOrThrow().wasm_run_backtest, reqBytes);
+        postReply({
+          id: msg.id,
+          ok: true,
+          data,
+          elapsedMs: performance.now() - startedAt,
+        });
+        return;
+      }
+
+      if (msg.type === 'optimize') {
+        const exports = exportsOrThrow();
+        const reqBytes = textEncoder.encode(msg.requestJson);
+        const data = invokeWithBytes(exports, exports.wasm_run_optimizer, reqBytes);
         postReply({
           id: msg.id,
           ok: true,
