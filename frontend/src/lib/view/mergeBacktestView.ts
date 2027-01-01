@@ -768,6 +768,7 @@ export function mergeBacktestsIntoView(
     const nextBenchmarksDca: Record<string, number> = chartPt.benchmarks_dca
       ? { ...chartPt.benchmarks_dca }
       : {};
+    const nextBenchmarkDivs: Record<string, number> = chartPt.benchmark_divs ? { ...chartPt.benchmark_divs } : {};
     let nextNetInvested = chartPt.net_invested;
 
     for (const [key, rawVal] of Object.entries(chartPt.benchmarks ?? {})) {
@@ -807,6 +808,9 @@ export function mergeBacktestsIntoView(
       } else if (typeof hit.dca_value === 'number') {
         nextBenchmarksDca[key] = hit.dca_value;
       }
+      if (typeof hit.div_yield === 'number' && Number.isFinite(hit.div_yield) && hit.div_yield > 0) {
+        nextBenchmarkDivs[key] = hit.div_yield;
+      }
       if (
         nextNetInvested === undefined &&
         !hidden[key] &&
@@ -821,6 +825,7 @@ export function mergeBacktestsIntoView(
       benchmarks: nextBenchmarks,
       benchmark_dds: nextBenchmarkDds,
       ...(Object.keys(nextBenchmarksDca).length > 0 ? { benchmarks_dca: nextBenchmarksDca } : {}),
+      ...(Object.keys(nextBenchmarkDivs).length > 0 ? { benchmark_divs: nextBenchmarkDivs } : {}),
       ...(nextNetInvested !== undefined ? { net_invested: nextNetInvested } : {}),
     };
   });
