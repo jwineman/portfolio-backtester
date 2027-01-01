@@ -15,6 +15,21 @@ export const ROLLING_WINDOW_OPTIONS: readonly RollingWindowMonths[] = [12, 36, 6
 
 export const TRADING_DAYS_PER_MONTH = 21;
 
+export const TRADING_DAYS_PER_YEAR = 252;
+
+export const DEFAULT_ROLLING_SUMMARY_HORIZONS: readonly number[] = [1, 3, 5, 7, 10, 15];
+
+export interface RollingReturnsSummaryRow {
+  years: number;
+  windowCount: number;
+  min: number | null;
+  median: number | null;
+  mean: number | null;
+  max: number | null;
+  /** Fraction of rolling windows with strictly negative annualized return (0..1). */
+  pctNegative: number | null;
+}
+
 export interface RollingMetricPoint {
   date: string;
   values: Record<string, number | null>;
@@ -483,4 +498,89 @@ export function computeRollingMetricSeries(
     seriesLength: series.length,
     benchmarkTicker: effectiveBenchmark,
   };
+}
+
+/**
+ * Summarizes the distribution of annualized rolling CAGR windows across multi-year horizons
+ * (defaulting to `[1, 3, 5, 7, 10, 15]` years using `years * 252` trading-day steps).
+ *
+ * Horizons with no valid rolling windows return `windowCount: 0` and `null` statistics.
+ */
+export function computeRollingReturnsSummary(
+  series: readonly ChartPoint[],
+  ticker: string,
+  horizonsYears: readonly number[] = DEFAULT_ROLLING_SUMMARY_HORIZONS
+): RollingReturnsSummaryRow[] {
+  if (horizonsYears.length === 0) return [];
+  if (series.length < 2) {
+    return horizonsYears.map((years) => ({
+      years,
+      windowCount: 0,
+      min: null,
+      median: null,
+      mean: null,
+      max: null,
+      pctNegative: null,
+    }));
+  }
+
+  const dates = series.map((pt) => pt.date);
+  const values = series.map((pt) => {
+    const v = pt.benchmarks[ticker];
+    return typeof v === 'number' ? v : Number.NaN;
+  });
+
+  return horizonsYears.map((years) => {
+    const windowDays = Math.round(years * TRADING_DAYS_PER_YEAR);
+    if (!Number.isFinite(windowDays) || windowDays <= 0 || series.length < windowDays + 1) {
+      return {
+        years,
+        windowCount: 0,
+        min: null,
+        median: null,
+        mean: null,
+        max: null,
+        pctNegative: null,
+      };
+    }
+
+    const cagrs = computeRollingCagr(dates, values, windowDays).filter(
+      (v): v is number => v !== null && Number.isFinite(v)
+    );
+    const windowCount = cagrs.length;
+    if (windowCount === 0) {
+      return {
+        years,
+        windowCount: 0,
+        min: null,
+        median: null,
+        mean: null,
+        max: null,
+        pctNegative: null,
+      };
+    }
+
+    cagrs.sort((a, b) => a - b);
+    let sum = 0;
+    let negativeCount = 0;
+    for (let i = 0; i < windowCount; i++) {
+      const v = cagrs[i];
+      sum += v;
+      if (v < 0) negativeCount += 1;
+    }
+
+    const mid = Math.floor(windowCount / 2);
+    const median =
+      windowCount % 2 === 1 ? cagrs[mid] : (cagrs[mid - 1] + cagrs[mid]) / 2;
+
+    return {
+      years,
+      windowCount,
+      min: cagrs[0],
+      median,
+      mean: sum / windowCount,
+      max: cagrs[windowCount - 1],
+      pctNegative: negativeCount / windowCount,
+    };
+  });
 }
