@@ -872,6 +872,9 @@ export function mergeBacktestsIntoView(
       same_window: bStart === activeStart && bEnd === activeEnd,
       expense_ratio_pct: snap.expense_ratio_pct,
       metrics: resolvedMetrics,
+      ...(snap.dca_summary?.money_weighted_metrics && !rebased
+        ? { mwrr: snap.dca_summary.money_weighted_metrics.cagr }
+        : {}),
       allocations: snap.allocations,
       rebalance_count: rebased ? filteredEvents.length : snap.rebalance_count,
       rebalance_events: filteredEvents,

@@ -71,6 +71,13 @@ export function computeMetricsFromValues(
   const excessStd = Math.sqrt(excessVariance);
   const sharpeRatio = excessStd > 1e-12 ? (meanExcess / excessStd) * Math.sqrt(252) : 0;
 
+  let downsideSqSum = 0;
+  for (const e of excessReturns) {
+    if (e < 0) downsideSqSum += e * e;
+  }
+  const downsideStd = Math.sqrt(downsideSqSum / n);
+  const sortinoRatio = downsideStd > 1e-12 ? (meanExcess / downsideStd) * Math.sqrt(252) : 0;
+
   let peakVal = startVal;
   let peakDate = startDate;
   let maxDd = 0;
@@ -93,6 +100,19 @@ export function computeMetricsFromValues(
     }
   }
 
+  const { avgDrawdown, longestDrawdownDays, ulcerIndex } = computeDrawdownStats(dates, drawdowns);
+  const calmarRatio = Math.abs(maxDd) > 1e-12 ? cagr / Math.abs(maxDd) : 0;
+  const meanRfDecimal =
+    dailyReturns.reduce((acc, _r, idx) => {
+      const rawRf = dailyRfPcts?.[idx];
+      const rfPct =
+        typeof rawRf === 'number' && Number.isFinite(rawRf) ? rawRf : fallbackRiskFreeRatePct;
+      return acc + rfPct;
+    }, 0) /
+    n /
+    100;
+  const ulcerPerformanceIndex = ulcerIndex > 1e-12 ? (cagr - meanRfDecimal) / ulcerIndex : 0;
+
   let totalDivYield = 0;
   if (dailyDivYields) {
     for (let i = 1; i < values.length; i++) {
@@ -113,6 +133,12 @@ export function computeMetricsFromValues(
       max_drawdown_peak_date: maxDdPeakDate,
       max_drawdown_trough_date: maxDdTroughDate,
       sharpe_ratio: sharpeRatio,
+      sortino_ratio: sortinoRatio,
+      calmar_ratio: calmarRatio,
+      avg_drawdown: avgDrawdown,
+      longest_drawdown_days: longestDrawdownDays,
+      ulcer_index: ulcerIndex,
+      ulcer_performance_index: ulcerPerformanceIndex,
       total_return: totalReturn,
       final_value: endVal,
       best_day: bestDay,
@@ -298,6 +324,22 @@ export function computeMoneyWeightedMetricsFromDcaPoints(
   const totalReturn =
     periodCapitalBase > 1e-6 ? (endDca - periodCapitalBase) / periodCapitalBase : 0;
 
+  const { avgDrawdown, longestDrawdownDays, ulcerIndex } = computeDrawdownStats(dates, drawdowns);
+  const calmarRatio = Math.abs(maxDd) > 1e-12 ? xirr / Math.abs(maxDd) : 0;
+  const stepCount = dates.length - 1;
+  const meanRfDecimal =
+    stepCount > 0
+      ? Array.from({ length: stepCount }, (_v, idx) => {
+          const rawRf = dailyRfPcts?.[idx];
+          return typeof rawRf === 'number' && Number.isFinite(rawRf)
+            ? rawRf
+            : fallbackRiskFreeRatePct;
+        }).reduce((a, b) => a + b, 0) /
+        stepCount /
+        100
+      : 0;
+  const ulcerPerformanceIndex = ulcerIndex > 1e-12 ? (xirr - meanRfDecimal) / ulcerIndex : 0;
+
   return {
     metrics: {
       cagr: xirr,
@@ -307,6 +349,12 @@ export function computeMoneyWeightedMetricsFromDcaPoints(
       max_drawdown_peak_date: maxDdPeakDate,
       max_drawdown_trough_date: maxDdTroughDate,
       sharpe_ratio: sharpeRatio,
+      sortino_ratio: twr.sortino_ratio ?? 0,
+      calmar_ratio: calmarRatio,
+      avg_drawdown: avgDrawdown,
+      longest_drawdown_days: longestDrawdownDays,
+      ulcer_index: ulcerIndex,
+      ulcer_performance_index: ulcerPerformanceIndex,
       total_return: totalReturn,
       final_value: endDca,
       best_day: twr.best_day,
@@ -314,6 +362,116 @@ export function computeMoneyWeightedMetricsFromDcaPoints(
     },
     drawdowns,
   };
+}
+
+/**
+ * Computes average underwater drawdown, longest underwater duration (calendar days), and
+ * root-mean-square Ulcer Index from an aligned daily drawdown series.
+ */
+export function computeDrawdownStats(
+  dates: readonly string[],
+  drawdowns: readonly number[]
+): { avgDrawdown: number; longestDrawdownDays: number; ulcerIndex: number } {
+  if (dates.length === 0 || dates.length !== drawdowns.length) {
+    return { avgDrawdown: 0, longestDrawdownDays: 0, ulcerIndex: 0 };
+  }
+  const n = drawdowns.length;
+  let sumDd = 0;
+  let sumSqDd = 0;
+  let longestDays = 0;
+  let peakDate: string | null = null;
+
+  for (let i = 0; i < n; i++) {
+    const dd = drawdowns[i];
+    const date = dates[i];
+    sumDd += dd;
+    sumSqDd += dd * dd;
+
+    if (dd >= -1e-12) {
+      if (peakDate !== null) {
+        const span = calendarDaysBetween(peakDate, date);
+        if (Number.isFinite(span) && span > longestDays) {
+          longestDays = span;
+        }
+      }
+      peakDate = date;
+    } else if (peakDate === null) {
+      peakDate = date;
+    }
+  }
+  if (peakDate !== null) {
+    const span = calendarDaysBetween(peakDate, dates[n - 1]);
+    if (Number.isFinite(span) && span > longestDays) {
+      longestDays = span;
+    }
+  }
+
+  return {
+    avgDrawdown: sumDd / n,
+    longestDrawdownDays: Math.max(0, longestDays),
+    ulcerIndex: Math.sqrt(sumSqDd / n),
+  };
+}
+
+/**
+ * Computes daily-return Beta (`Cov(r_p, r_b) / Var(r_b)`) of each ticker relative to
+ * `benchmarkTicker` over an aligned closing-value series.
+ */
+export function computeSeriesBetas(
+  series: ReadonlyArray<{ readonly benchmarks: Readonly<Record<string, number>> }>,
+  tickers: readonly string[],
+  benchmarkTicker: string | null
+): Map<string, number | null> {
+  const out = new Map<string, number | null>();
+  if (!benchmarkTicker || series.length < 3) {
+    for (const t of tickers) out.set(t, null);
+    return out;
+  }
+
+  for (const ticker of tickers) {
+    if (ticker === benchmarkTicker) {
+      out.set(ticker, 1.0);
+      continue;
+    }
+    const rP: number[] = [];
+    const rB: number[] = [];
+    for (let i = 1; i < series.length; i++) {
+      const p0 = series[i - 1].benchmarks[ticker];
+      const p1 = series[i].benchmarks[ticker];
+      const b0 = series[i - 1].benchmarks[benchmarkTicker];
+      const b1 = series[i].benchmarks[benchmarkTicker];
+      if (
+        typeof p0 === 'number' &&
+        typeof p1 === 'number' &&
+        typeof b0 === 'number' &&
+        typeof b1 === 'number' &&
+        p0 > 0 &&
+        b0 > 0 &&
+        Number.isFinite(p1) &&
+        Number.isFinite(b1)
+      ) {
+        rP.push(p1 / p0 - 1);
+        rB.push(b1 / b0 - 1);
+      }
+    }
+    if (rP.length < 2) {
+      out.set(ticker, null);
+      continue;
+    }
+    const m = rP.length;
+    const meanP = rP.reduce((a, b) => a + b, 0) / m;
+    const meanB = rB.reduce((a, b) => a + b, 0) / m;
+    let cov = 0;
+    let varB = 0;
+    for (let i = 0; i < m; i++) {
+      const dp = rP[i] - meanP;
+      const db = rB[i] - meanB;
+      cov += dp * db;
+      varB += db * db;
+    }
+    out.set(ticker, varB > 1e-12 ? cov / varB : null);
+  }
+  return out;
 }
 
 export interface MirroredDcaPoint {

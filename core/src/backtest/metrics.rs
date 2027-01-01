@@ -175,8 +175,33 @@ pub fn compute_metrics_with_rf(
         0.0
     };
 
+    // Full-sample downside semi-deviation below daily risk-free rate (MAR = daily rf).
+    let downside_sq_sum: f64 = excess_returns
+        .iter()
+        .map(|&e| if e < 0.0 { e * e } else { 0.0 })
+        .sum();
+    let downside_std = (downside_sq_sum / n).sqrt();
+    let sortino_ratio = if downside_std > ZERO_DENOMINATOR_EPSILON {
+        (mean_excess / downside_std) * TRADING_DAYS_PER_YEAR.sqrt()
+    } else {
+        0.0
+    };
+
     let (drawdowns, max_dd, max_dd_peak_date, max_dd_trough_date) =
         compute_drawdown_series(dates, values);
+    let (avg_drawdown, longest_drawdown_days, ulcer_index) =
+        compute_drawdown_stats(dates, &drawdowns);
+    let calmar_ratio = if max_dd.abs() > ZERO_DENOMINATOR_EPSILON {
+        cagr / max_dd.abs()
+    } else {
+        0.0
+    };
+    let avg_rf_decimal = (daily_rf_pcts[..step_count].iter().sum::<f64>() / n) / 100.0;
+    let ulcer_performance_index = if ulcer_index > ZERO_DENOMINATOR_EPSILON {
+        (cagr - avg_rf_decimal) / ulcer_index
+    } else {
+        0.0
+    };
 
     Ok(MetricsOutput {
         metrics: PerformanceMetrics {
@@ -187,6 +212,12 @@ pub fn compute_metrics_with_rf(
             max_drawdown_peak_date: max_dd_peak_date,
             max_drawdown_trough_date: max_dd_trough_date,
             sharpe_ratio,
+            sortino_ratio,
+            calmar_ratio,
+            avg_drawdown,
+            longest_drawdown_days,
+            ulcer_index,
+            ulcer_performance_index,
             total_return,
             final_value: end_val,
             best_day,
@@ -194,6 +225,46 @@ pub fn compute_metrics_with_rf(
         },
         drawdowns,
     })
+}
+
+/// Computes average underwater drawdown, longest underwater duration (calendar days), and
+/// root-mean-square Ulcer Index from an aligned daily drawdown series.
+pub(super) fn compute_drawdown_stats(dates: &[String], drawdowns: &[f64]) -> (f64, usize, f64) {
+    if dates.is_empty() || dates.len() != drawdowns.len() {
+        return (0.0, 0, 0.0);
+    }
+    let n = drawdowns.len() as f64;
+    let avg_dd = drawdowns.iter().sum::<f64>() / n;
+    let ulcer_index = (drawdowns.iter().map(|d| d * d).sum::<f64>() / n).sqrt();
+
+    let mut longest_days: i64 = 0;
+    let mut peak_date: Option<NaiveDate> = None;
+    for (date_str, &dd) in dates.iter().zip(drawdowns.iter()) {
+        let Ok(d) = NaiveDate::parse_from_str(date_str, "%Y-%m-%d") else {
+            continue;
+        };
+        if dd >= -ZERO_DENOMINATOR_EPSILON {
+            if let Some(p) = peak_date {
+                let span = (d - p).num_days();
+                if span > longest_days {
+                    longest_days = span;
+                }
+            }
+            peak_date = Some(d);
+        } else if peak_date.is_none() {
+            peak_date = Some(d);
+        }
+    }
+    if let (Some(p), Some(last_str)) = (peak_date, dates.last())
+        && let Ok(last) = NaiveDate::parse_from_str(last_str, "%Y-%m-%d")
+    {
+        let span = (last - p).num_days();
+        if span > longest_days {
+            longest_days = span;
+        }
+    }
+
+    (avg_dd, longest_days.max(0) as usize, ulcer_index)
 }
 
 /// Computes peak-to-trough percentage drawdown series and worst drawdown metadata for a value curve.
@@ -342,5 +413,39 @@ pub(super) fn compute_xirr_adjusted_sharpe(twr: &PerformanceMetrics, xirr: f64) 
         twr.sharpe_ratio + (xirr - twr.cagr) / twr.annualized_volatility
     } else {
         twr.sharpe_ratio
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn computes_sortino_calmar_ulcer_upi_and_drawdown_durations() {
+        let dates: Vec<String> = vec![
+            "2024-01-01",
+            "2024-01-11",
+            "2024-01-21",
+            "2024-02-01",
+            "2024-02-11",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        // Peak 100 -> 90 (-10%) -> 80 (-20%) -> 100 (recovered after 31 days) -> 120
+        let values = vec![100.0, 90.0, 80.0, 100.0, 120.0];
+        let rf = vec![0.0; values.len()];
+
+        let out = compute_metrics_with_rf(&dates, &values, &rf).expect("metrics");
+        let m = out.metrics;
+
+        // Drawdowns: [0, -0.1, -0.2, 0, 0]
+        assert!((m.avg_drawdown - (-0.06)).abs() < 1e-12);
+        assert_eq!(m.longest_drawdown_days, 31);
+        let expected_ulcer = ((0.01_f64 + 0.04) / 5.0).sqrt();
+        assert!((m.ulcer_index - expected_ulcer).abs() < 1e-12);
+        assert!((m.calmar_ratio - (m.cagr / 0.20)).abs() < 1e-12);
+        assert!((m.ulcer_performance_index - (m.cagr / expected_ulcer)).abs() < 1e-12);
+        assert!(m.sortino_ratio.is_finite() && m.sortino_ratio > 0.0);
     }
 }

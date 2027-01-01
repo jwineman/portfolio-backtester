@@ -53,7 +53,7 @@ export type PriceFeedRule = { "kind": "direct" } | { "kind": "proxy", source_sym
 
 export type BacktestRequest = { portfolio: Portfolio, initial_capital: number, risk_free_rate: RiskFreeRate, align_to_benchmarks: boolean, include_benchmarks?: boolean, start_date: string | null, end_date: string | null, price_feeds?: { [key in string]?: PriceFeedRule }, };
 
-export type PerformanceMetrics = { cagr: number, annualized_volatility: number, dividend_yield?: number, max_drawdown: number, max_drawdown_peak_date: string, max_drawdown_trough_date: string, sharpe_ratio: number, total_return: number, final_value: number, best_day: number, worst_day: number, };
+export type PerformanceMetrics = { cagr: number, annualized_volatility: number, dividend_yield?: number, max_drawdown: number, max_drawdown_peak_date: string, max_drawdown_trough_date: string, sharpe_ratio: number, sortino_ratio?: number, calmar_ratio?: number, avg_drawdown?: number, longest_drawdown_days?: number, ulcer_index?: number, ulcer_performance_index?: number, total_return: number, final_value: number, best_day: number, worst_day: number, };
 
 export type RebalanceTrigger = { "kind": "drift_band", ticker: string, drift_pct: number, } | { "kind": "calendar", strategy: string, drift_pct: number, } | { "kind": "signal", strategy: string, };
 

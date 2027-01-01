@@ -246,4 +246,60 @@ describe('MetricsTable', () => {
       expect.stringContaining('Global Stock Market'),
     ]);
   });
+
+  it('toggles between Compact and All metrics columns and displays Beta and MWRR', async () => {
+    const user = userEvent.setup();
+    const view = makeView();
+    view.entries[0] = {
+      ...view.entries[0],
+      mwrr: 0.145,
+      metrics: makeMetrics({
+        cagr: 0.1,
+        sharpe_ratio: 0.75,
+        sortino_ratio: 1.12,
+        calmar_ratio: 0.95,
+        avg_drawdown: -0.04,
+        longest_drawdown_days: 400,
+        ulcer_index: 0.05,
+        ulcer_performance_index: 1.35,
+      }),
+    } as typeof view.entries[0];
+    view.series = [
+      { date: '2024-01-01', benchmarks: { BOGLE: 100, VT: 100 }, benchmark_dds: {}, rebalanced: false },
+      { date: '2024-01-02', benchmarks: { BOGLE: 101, VT: 102 }, benchmark_dds: {}, rebalanced: false },
+      { date: '2024-01-03', benchmarks: { BOGLE: 100, VT: 100 }, benchmark_dds: {}, rebalanced: false },
+      { date: '2024-01-04', benchmarks: { BOGLE: 102, VT: 104 }, benchmark_dds: {}, rebalanced: false },
+    ];
+
+    render(
+      <MetricsTable
+        data={view}
+        hidden={{}}
+        selectedKey="BOGLE"
+        onSelect={vi.fn()}
+        benchmarkTicker="VT"
+      />
+    );
+
+    // Compact view shows Sortino, Calmar, Beta, and hides All-only columns
+    expect(screen.getByRole('button', { name: /sortino/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /calmar/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /beta/i })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /ulcer index/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /mwrr/i })).not.toBeInTheDocument();
+    expect(screen.getByText('1.12')).toBeInTheDocument();
+    expect(screen.getByText('0.95')).toBeInTheDocument();
+    expect(screen.getByText('0.50')).toBeInTheDocument(); // Beta of BOGLE vs VT
+
+    // Switching to All metrics reveals Avg DD, Longest DD, Ulcer Index, UPI, and MWRR
+    await user.click(screen.getByRole('button', { name: /all metrics/i }));
+    expect(screen.getByRole('button', { name: /avg dd/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /longest dd/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /ulcer index/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /upi/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /mwrr/i })).toBeInTheDocument();
+    expect(screen.getByText('+14.50%')).toBeInTheDocument();
+    expect(screen.getByText('1.1y')).toBeInTheDocument();
+    expect(screen.getByText('1.35')).toBeInTheDocument();
+  });
 });

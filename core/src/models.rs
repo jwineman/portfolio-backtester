@@ -111,6 +111,24 @@ pub struct PerformanceMetrics {
     pub max_drawdown_peak_date: String,
     pub max_drawdown_trough_date: String,
     pub sharpe_ratio: f64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+    pub sortino_ratio: f64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+    pub calmar_ratio: f64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+    pub avg_drawdown: f64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<usize>", optional))]
+    pub longest_drawdown_days: usize,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+    pub ulcer_index: f64,
+    #[serde(default)]
+    #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+    pub ulcer_performance_index: f64,
     pub total_return: f64,
     pub final_value: f64,
     pub best_day: f64,
