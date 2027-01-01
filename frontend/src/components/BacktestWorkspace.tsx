@@ -3,6 +3,7 @@ import { lazy, Suspense } from 'react';
 import { useBacktestWorkspace } from '../context/BacktestWorkspaceContext';
 import { pathForBacktestTab } from '../lib/chartUrlState';
 import { AppLink } from './AppLink';
+import { AnnualReturnsChart } from './AnnualReturnsChart';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
 import { DrawdownChart } from './DrawdownChart';
 import { EquityChart } from './EquityChart';
@@ -318,6 +319,11 @@ export function BacktestWorkspace() {
                       />
                     )}
                     <DrawdownChart className="mt-3" data={commonView} hidden={hiddenSeries} />
+                    <AnnualReturnsChart
+                      className="mt-3"
+                      data={chartView ?? commonView}
+                      hidden={hiddenSeries}
+                    />
                     <BacktestWindowStrip
                       startDate={commonView.start_date}
                       avgRfPct={activeAvgRfPct ?? commonView.risk_free_rate_pct}
