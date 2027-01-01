@@ -380,8 +380,10 @@ function formatPriceFeedRule(rule: PriceFeedRule): string {
   switch (rule.kind) {
     case 'direct':
       return 'direct (override disabled)';
-    case 'proxy':
-      return `proxy -> ${rule.source_symbol}${rule.label ? ` (${rule.label})` : ''}`;
+    case 'proxy': {
+      const feeText = rule.fee_drag_bps ? `, ${rule.fee_drag_bps} bps fee adj` : '';
+      return `proxy -> ${rule.source_symbol}${rule.label || feeText ? ` (${rule.label ?? ''}${rule.label && feeText ? feeText : feeText.replace(/^, /, '')})` : ''}`;
+    }
     case 'stitch': {
       const sourceText =
         rule.source.kind === 'portfolio'
@@ -392,6 +394,12 @@ function formatPriceFeedRule(rule: PriceFeedRule): string {
           ? 'live inception'
           : `before ${rule.boundary.date}`;
       return `stitch ${sourceText} (${boundaryText}, ${rule.fee_drag_bps} bps fee drag${rule.label ? `, ${rule.label}` : ''})`;
+    }
+    case 'date_switch': {
+      const legText = (leg: typeof rule.prior) =>
+        leg.kind === 'portfolio' ? `portfolio "${leg.portfolio.name}"` : `${leg.kind} ${leg.symbol}`;
+      const feeText = rule.fee_drag_bps ? `, ${rule.fee_drag_bps} bps prior fee adj` : '';
+      return `date_switch ${legText(rule.prior)} -> ${legText(rule.after)} on ${rule.switch_date}${feeText}${rule.label ? ` (${rule.label})` : ''}`;
     }
   }
 }

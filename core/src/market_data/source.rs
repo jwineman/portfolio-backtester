@@ -2,7 +2,7 @@
 //! logical tickers resolve to live market feeds, full-history proxies, stored historical indexes,
 //! pre-inception ticker/DefiLlama stitches, or synthetic leveraged portfolio backfills.
 
-use super::stitch::stitch_pre_inception_bars;
+use super::stitch::{apply_fee_drag_to_bars, stitch_pre_inception_bars};
 use crate::catalog::AssetCatalog;
 use crate::models::{DailyBar, DataOrigin, PriceSeries, TickerCoverage, TickerMetadata};
 use crate::portfolio::{AllocationTarget, Portfolio, PortfolioSlice};
@@ -157,6 +157,10 @@ pub enum BackfillSource {
     },
 }
 
+const fn is_zero_bps(val: &f64) -> bool {
+    *val == 0.0
+}
+
 /// User-configurable price feed rule serialized on [`crate::models::BacktestRequest`] to override
 /// or extend [`AssetCatalog::default`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -165,12 +169,16 @@ pub enum BackfillSource {
 pub enum PriceFeedRule {
     /// Force the ticker's raw live feed with no proxy or backfill (disables built-in defaults).
     Direct,
-    /// Substitute another live market symbol for the ticker's entire history (e.g. `GLDM -> GLD`).
+    /// Substitute another live market symbol for the ticker's entire history (e.g. `GLDM -> GLD`),
+    /// optionally adjusted by signed annualized `fee_drag_bps` (positive = drag, negative = credit).
     Proxy {
         source_symbol: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts-export", ts(optional))]
         label: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero_bps")]
+        #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+        fee_drag_bps: f64,
     },
     /// Stitch pre-inception history onto the front of the ticker's live market feed.
     Stitch {
@@ -181,6 +189,50 @@ pub enum PriceFeedRule {
         #[serde(default)]
         boundary: SpliceBoundary,
     },
+    /// Ratio-adjusted transition from `prior` before `switch_date` to `after` on and after
+    /// `switch_date`, with optional signed annualized `fee_drag_bps` applied to the prior leg.
+    DateSwitch {
+        prior: BackfillSource,
+        after: BackfillSource,
+        switch_date: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        label: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero_bps")]
+        #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+        fee_drag_bps: f64,
+    },
+}
+
+/// Resolved date-based transition rule stored in [`AssetCatalog`] and [`PriceSource`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DateSwitchRule {
+    pub prior: BackfillSource,
+    pub after: BackfillSource,
+    pub switch_date: String,
+    pub label: String,
+    #[serde(default)]
+    pub fee_drag_bps: f64,
+}
+
+impl DateSwitchRule {
+    #[must_use]
+    pub fn prior_lookup_key(&self, logical_ticker: &str) -> String {
+        match &self.prior {
+            BackfillSource::Ticker { symbol } => format!("ticker:{symbol}"),
+            BackfillSource::StoredIndex { symbol } => format!("index:{symbol}"),
+            BackfillSource::Portfolio { .. } => format!("switch_prior:{logical_ticker}"),
+        }
+    }
+
+    #[must_use]
+    pub fn after_lookup_key(&self, logical_ticker: &str) -> String {
+        match &self.after {
+            BackfillSource::Ticker { symbol } => format!("ticker:{symbol}"),
+            BackfillSource::StoredIndex { symbol } => format!("index:{symbol}"),
+            BackfillSource::Portfolio { .. } => format!("switch_after:{logical_ticker}"),
+        }
+    }
 }
 
 /// Pre-inception history stitched onto the front of a live [`PriceSource`].
@@ -223,7 +275,11 @@ pub enum PriceSource {
     Proxy {
         source_symbol: String,
         label: String,
+        fee_drag_bps: f64,
     },
+    /// Transition smoothly from a prior source strictly before `switch_date` to an after source
+    /// on and after `switch_date`.
+    DateSwitch(DateSwitchRule),
 }
 
 impl PriceSource {
@@ -266,6 +322,7 @@ impl PriceSource {
         Self::Proxy {
             label: sym.clone(),
             source_symbol: sym,
+            fee_drag_bps: 0.0,
         }
     }
 
@@ -292,6 +349,7 @@ impl PriceSource {
                 disable_auto_backfill: false,
             },
             proxy @ Self::Proxy { .. } => proxy,
+            switch @ Self::DateSwitch(_) => switch,
         }
     }
 
@@ -317,6 +375,7 @@ impl PriceSource {
                 disable_auto_backfill: false,
             },
             proxy @ Self::Proxy { .. } => proxy,
+            switch @ Self::DateSwitch(_) => switch,
         }
     }
 
@@ -361,6 +420,7 @@ impl PriceSource {
                 disable_auto_backfill: false,
             },
             proxy @ Self::Proxy { .. } => proxy,
+            switch @ Self::DateSwitch(_) => switch,
         }
     }
 
@@ -392,6 +452,11 @@ impl PriceSource {
         match self {
             Self::Live { symbol, .. } => symbol.as_str(),
             Self::Proxy { source_symbol, .. } => source_symbol.as_str(),
+            Self::DateSwitch(rule) => match &rule.after {
+                BackfillSource::Ticker { symbol } => symbol.as_str(),
+                BackfillSource::StoredIndex { symbol } => symbol.as_str(),
+                BackfillSource::Portfolio { .. } => "",
+            },
         }
     }
 
@@ -439,7 +504,44 @@ impl PriceSource {
         auto_defillama: Option<(&str, &[DailyBar])>,
     ) -> (Vec<DailyBar>, TickerCoverage) {
         let (bars, proxy_label) = match self {
-            Self::Proxy { label, .. } => (primary.bars, Some(label.clone())),
+            Self::Proxy {
+                label,
+                fee_drag_bps,
+                ..
+            } => {
+                let adjusted = apply_fee_drag_to_bars(primary.bars, *fee_drag_bps);
+                let cov_label = if fee_drag_bps.abs() > 0.0 {
+                    format!("{label} ({fee_drag_bps:+.0} bps)")
+                } else {
+                    label.clone()
+                };
+                (adjusted, Some(cov_label))
+            }
+            Self::DateSwitch(rule) => {
+                let prior_bars = backfills.get(&rule.prior_lookup_key(logical_ticker));
+                let after_bars = backfills.get(&rule.after_lookup_key(logical_ticker));
+                let boundary = SpliceBoundary::BeforeDate {
+                    date: rule.switch_date.clone(),
+                };
+                match (prior_bars, after_bars) {
+                    (Some(prior), Some(after)) => {
+                        match stitch_pre_inception_bars(after, prior, rule.fee_drag_bps, &boundary)
+                        {
+                            Some((stitched, splice_date)) => (
+                                stitched,
+                                Some(format!("{} (pre-{splice_date})", rule.label)),
+                            ),
+                            None => (after.clone(), Some(rule.label.clone())),
+                        }
+                    }
+                    (None, Some(after)) => (after.clone(), Some(rule.label.clone())),
+                    (Some(prior), None) => (
+                        apply_fee_drag_to_bars(prior.clone(), rule.fee_drag_bps),
+                        Some(rule.label.clone()),
+                    ),
+                    (None, None) => (primary.bars, None),
+                }
+            }
             Self::Live {
                 backfill: Some(backfill),
                 ..

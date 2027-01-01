@@ -46,7 +46,7 @@ interface PriceFeedsPageProps {
   onSaveSharedPriceFeeds?: () => void;
 }
 
-type FeedMode = 'proxy' | 'stitch';
+type FeedMode = 'stitch' | 'proxy' | 'date_switch';
 type StitchSourceKind = 'ticker' | 'stored_index' | 'portfolio';
 type BoundaryKind = 'live_inception' | 'before_date';
 
@@ -55,6 +55,9 @@ interface PriceFeedFormState {
   targetSymbol: string;
   mode: FeedMode;
   proxySource: string;
+  switchPriorTicker: string;
+  switchAfterTicker: string;
+  switchDate: string;
   stitchSourceKind: StitchSourceKind;
   stitchTicker: string;
   stitchIndex: string;
@@ -73,6 +76,9 @@ function createInitialFormState(defaultPortfolioKey: string): PriceFeedFormState
     targetSymbol: '',
     mode: 'stitch',
     proxySource: '',
+    switchPriorTicker: '',
+    switchAfterTicker: '',
+    switchDate: '',
     stitchSourceKind: 'ticker',
     stitchTicker: '',
     stitchIndex: BUILT_IN_STORED_INDEXES[0]?.symbol ?? 'IDX-MARNX',
@@ -178,6 +184,24 @@ export function PriceFeedsPage({
         targetSymbol: entry.ticker,
         mode: 'proxy',
         proxySource: editableRule.source_symbol,
+        feeDragBps: String(editableRule.fee_drag_bps ?? 0),
+        label: editableRule.label ?? '',
+      });
+      return;
+    }
+
+    if (editableRule.kind === 'date_switch') {
+      const priorSym = editableRule.prior.kind === 'ticker' ? editableRule.prior.symbol : '';
+      const afterSym = editableRule.after.kind === 'ticker' ? editableRule.after.symbol : '';
+      setForm({
+        ...createInitialFormState(defaultPortfolioKey),
+        editingTarget: entry.ticker,
+        targetSymbol: entry.ticker,
+        mode: 'date_switch',
+        switchPriorTicker: priorSym,
+        switchAfterTicker: afterSym,
+        switchDate: editableRule.switch_date,
+        feeDragBps: String(editableRule.fee_drag_bps ?? 0),
         label: editableRule.label ?? '',
       });
       return;
@@ -265,6 +289,31 @@ export function PriceFeedsPage({
       if (normalizeTickerSymbol(form.proxySource) === normalizeTickerSymbol(form.targetSymbol)) {
         return 'Proxy source ticker must differ from the target ticker.';
       }
+      if (!feeBpsValid) {
+        return `Annual fee adjustment must be between -${MAX_PRICE_FEED_FEE_DRAG_BPS} and ${MAX_PRICE_FEED_FEE_DRAG_BPS} bps.`;
+      }
+      return null;
+    }
+    if (form.mode === 'date_switch') {
+      if (!isValidTickerSymbol(form.switchPriorTicker)) {
+        return 'Enter a valid prior source ticker (e.g. VFINX).';
+      }
+      if (!isValidTickerSymbol(form.switchAfterTicker)) {
+        return 'Enter a valid after source ticker (e.g. VOO).';
+      }
+      const targetNorm = normalizeTickerSymbol(form.targetSymbol);
+      if (
+        normalizeTickerSymbol(form.switchPriorTicker) === targetNorm ||
+        normalizeTickerSymbol(form.switchAfterTicker) === targetNorm
+      ) {
+        return 'Date switch source tickers must differ from the target ticker.';
+      }
+      if (!ISO_DATE_PATTERN.test(form.switchDate.trim())) {
+        return 'Enter a valid switch date in YYYY-MM-DD format.';
+      }
+      if (!feeBpsValid) {
+        return `Annual fee adjustment must be between -${MAX_PRICE_FEED_FEE_DRAG_BPS} and ${MAX_PRICE_FEED_FEE_DRAG_BPS} bps.`;
+      }
       return null;
     }
     if (!feeBpsValid) {
@@ -300,6 +349,19 @@ export function PriceFeedsPage({
         kind: 'proxy',
         source_symbol: sourceSym,
         ...(customLabel && customLabel !== sourceSym ? { label: customLabel } : {}),
+        ...(parsedFeeBps !== 0 ? { fee_drag_bps: parsedFeeBps } : {}),
+      };
+    } else if (form.mode === 'date_switch') {
+      const priorSym = normalizeTickerSymbol(form.switchPriorTicker);
+      const afterSym = normalizeTickerSymbol(form.switchAfterTicker);
+      const customLabel = form.label.trim();
+      rule = {
+        kind: 'date_switch',
+        prior: { kind: 'ticker', symbol: priorSym },
+        after: { kind: 'ticker', symbol: afterSym },
+        switch_date: form.switchDate.trim(),
+        ...(customLabel ? { label: customLabel } : {}),
+        ...(parsedFeeBps !== 0 ? { fee_drag_bps: parsedFeeBps } : {}),
       };
     } else {
       let source: BackfillSource;
@@ -438,13 +500,18 @@ export function PriceFeedsPage({
               const modeLabel =
                 entry.rule.kind === 'proxy'
                   ? 'Full Proxy'
-                  : entry.rule.kind === 'stitch'
-                    ? 'Pre-Inception Stitch'
-                    : 'Live Only';
+                  : entry.rule.kind === 'date_switch'
+                    ? 'Date Switch'
+                    : entry.rule.kind === 'stitch'
+                      ? 'Pre-Inception Stitch'
+                      : 'Live Only';
 
               const sourceKindBadge = (() => {
                 if (entry.rule.kind === 'proxy') {
                   return describeSourceProvider(entry.rule.source_symbol);
+                }
+                if (entry.rule.kind === 'date_switch') {
+                  return entry.rule.switch_date;
                 }
                 if (entry.rule.kind === 'stitch') {
                   if (entry.rule.source.kind === 'ticker') {
@@ -598,7 +665,7 @@ export function PriceFeedsPage({
             <div
               role="group"
               aria-label="Extension mode"
-              className="mt-1.5 grid grid-cols-2 gap-2"
+              className="mt-1.5 grid grid-cols-3 gap-2"
             >
               <button
                 type="button"
@@ -636,6 +703,24 @@ export function PriceFeedsPage({
                   Replace entire series with another feed
                 </div>
               </button>
+              <button
+                type="button"
+                aria-pressed={form.mode === 'date_switch'}
+                onClick={() => {
+                  setForm((prev) => ({ ...prev, mode: 'date_switch' }));
+                  setSaveError(null);
+                }}
+                className={`rounded-xl border px-3 py-2 text-left transition ${
+                  form.mode === 'date_switch'
+                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <div className="text-xs font-semibold">Date Switch</div>
+                <div className="mt-0.5 text-[10px] text-slate-400">
+                  Transition between two feeds on a date
+                </div>
+              </button>
             </div>
           </div>
 
@@ -668,23 +753,155 @@ export function PriceFeedsPage({
                   on-chain DEX addresses.
                 </p>
               </div>
-              <div>
-                <label
-                  htmlFor="price-feed-label-input"
-                  className="block px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
-                >
-                  Display Label (Optional)
-                </label>
-                <input
-                  id="price-feed-label-input"
-                  type="text"
-                  maxLength={80}
-                  value={form.label}
-                  onChange={(e) => setForm((prev) => ({ ...prev, label: e.target.value }))}
-                  placeholder="Defaults to source symbol"
-                  className="mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
-                />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="price-feed-proxy-fee-bps"
+                    className="block px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Annual Fee Adj. (bps)
+                  </label>
+                  <input
+                    id="price-feed-proxy-fee-bps"
+                    type="number"
+                    min={-MAX_PRICE_FEED_FEE_DRAG_BPS}
+                    max={MAX_PRICE_FEED_FEE_DRAG_BPS}
+                    step={1}
+                    value={form.feeDragBps}
+                    onChange={(e) => setForm((prev) => ({ ...prev, feeDragBps: e.target.value }))}
+                    placeholder="0"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                  />
+                  <p className="mt-1 px-1 text-[10px] text-slate-500">
+                    Positive = drag, negative = fee credit
+                  </p>
+                </div>
+                <div>
+                  <label
+                    htmlFor="price-feed-label-input"
+                    className="block px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Display Label (Optional)
+                  </label>
+                  <input
+                    id="price-feed-label-input"
+                    type="text"
+                    maxLength={80}
+                    value={form.label}
+                    onChange={(e) => setForm((prev) => ({ ...prev, label: e.target.value }))}
+                    placeholder="Defaults to source symbol"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
               </div>
+            </div>
+          ) : form.mode === 'date_switch' ? (
+            <div className="space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="price-feed-switch-prior"
+                    className="block px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Prior Source (Before Date)
+                  </label>
+                  <div className="mt-1.5">
+                    <TickerAutocomplete
+                      id="price-feed-switch-prior"
+                      value={form.switchPriorTicker}
+                      onChange={(switchPriorTicker) => {
+                        setForm((prev) => ({ ...prev, switchPriorTicker }));
+                        setSaveError(null);
+                      }}
+                      placeholder="e.g. VFINX"
+                      aria-label="Prior source ticker"
+                      className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 font-mono text-sm font-semibold text-slate-100 placeholder:font-sans placeholder:font-normal placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label
+                    htmlFor="price-feed-switch-after"
+                    className="block px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    After Source (On/After Date)
+                  </label>
+                  <div className="mt-1.5">
+                    <TickerAutocomplete
+                      id="price-feed-switch-after"
+                      value={form.switchAfterTicker}
+                      onChange={(switchAfterTicker) => {
+                        setForm((prev) => ({ ...prev, switchAfterTicker }));
+                        setSaveError(null);
+                      }}
+                      placeholder="e.g. VOO"
+                      aria-label="After source ticker"
+                      className="w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 font-mono text-sm font-semibold text-slate-100 placeholder:font-sans placeholder:font-normal placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+              <div className="grid items-end gap-3 sm:grid-cols-3">
+                <div>
+                  <label
+                    htmlFor="price-feed-switch-date"
+                    className="block truncate px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Switch Date
+                  </label>
+                  <input
+                    id="price-feed-switch-date"
+                    type="text"
+                    placeholder="2010-09-07"
+                    value={form.switchDate}
+                    onChange={(e) => {
+                      setForm((prev) => ({ ...prev, switchDate: e.target.value }));
+                      setSaveError(null);
+                    }}
+                    className="mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="price-feed-switch-fee-bps"
+                    className="block truncate px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Prior Fee (bps)
+                  </label>
+                  <input
+                    id="price-feed-switch-fee-bps"
+                    type="number"
+                    min={-MAX_PRICE_FEED_FEE_DRAG_BPS}
+                    max={MAX_PRICE_FEED_FEE_DRAG_BPS}
+                    step={1}
+                    value={form.feeDragBps}
+                    onChange={(e) => setForm((prev) => ({ ...prev, feeDragBps: e.target.value }))}
+                    placeholder="0"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="price-feed-switch-label"
+                    className="block truncate px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Label (Optional)
+                  </label>
+                  <input
+                    id="price-feed-switch-label"
+                    type="text"
+                    maxLength={80}
+                    value={form.label}
+                    onChange={(e) => setForm((prev) => ({ ...prev, label: e.target.value }))}
+                    placeholder="Optional label"
+                    className="mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <p className="px-1 text-[11px] text-slate-500">
+                Ratio-adjusted continuity prevents artificial price jumps on the switch date.
+                Positive bps drags prior returns; negative bps credits back higher legacy fees.
+              </p>
             </div>
           ) : (
             <div className="space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3">

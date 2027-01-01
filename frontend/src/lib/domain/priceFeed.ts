@@ -322,10 +322,15 @@ export function isValidPriceFeedRule(raw: unknown): raw is PriceFeedRule {
   const c = raw as Record<string, unknown>;
   if (c.kind === 'direct') return true;
   if (c.kind === 'proxy') {
+    const bps = c.fee_drag_bps ?? 0;
     return (
       typeof c.source_symbol === 'string' &&
       isValidTickerSymbol(c.source_symbol) &&
-      (c.label === undefined || typeof c.label === 'string')
+      (c.label === undefined || typeof c.label === 'string') &&
+      typeof bps === 'number' &&
+      Number.isFinite(bps) &&
+      bps >= -MAX_PRICE_FEED_FEE_DRAG_BPS &&
+      bps <= MAX_PRICE_FEED_FEE_DRAG_BPS
     );
   }
   if (c.kind === 'stitch') {
@@ -340,7 +345,46 @@ export function isValidPriceFeedRule(raw: unknown): raw is PriceFeedRule {
       (c.boundary === undefined || isValidSpliceBoundary(c.boundary))
     );
   }
+  if (c.kind === 'date_switch') {
+    const bps = c.fee_drag_bps ?? 0;
+    return (
+      isValidBackfillSource(c.prior) &&
+      isValidBackfillSource(c.after) &&
+      typeof c.switch_date === 'string' &&
+      isValidCalendarIsoDate(c.switch_date) &&
+      (c.label === undefined || typeof c.label === 'string') &&
+      typeof bps === 'number' &&
+      Number.isFinite(bps) &&
+      bps >= -MAX_PRICE_FEED_FEE_DRAG_BPS &&
+      bps <= MAX_PRICE_FEED_FEE_DRAG_BPS
+    );
+  }
   return false;
+}
+
+function normalizeFeeDragBps(raw: number | undefined): number {
+  return Number(
+    Math.min(
+      MAX_PRICE_FEED_FEE_DRAG_BPS,
+      Math.max(-MAX_PRICE_FEED_FEE_DRAG_BPS, raw || 0)
+    ).toFixed(4)
+  );
+}
+
+function normalizeBackfillSource(src: BackfillSource): BackfillSource {
+  if (src.kind === 'ticker') {
+    return { kind: 'ticker', symbol: normalizeTickerSymbol(src.symbol) };
+  }
+  if (src.kind === 'stored_index') {
+    return { kind: 'stored_index', symbol: src.symbol.trim().toUpperCase() };
+  }
+  return {
+    kind: 'portfolio',
+    portfolio: normalizePortfolio(src.portfolio),
+    ...(src.inception_mode === 'available_slices'
+      ? { inception_mode: 'available_slices' as InceptionMode }
+      : {}),
+  };
 }
 
 export function normalizePriceFeedRule(rule: PriceFeedRule): PriceFeedRule {
@@ -350,34 +394,34 @@ export function normalizePriceFeedRule(rule: PriceFeedRule): PriceFeedRule {
   if (rule.kind === 'proxy') {
     const sourceSymbol = normalizeTickerSymbol(rule.source_symbol);
     const trimmedLabel = rule.label?.trim();
+    const cleanBps = normalizeFeeDragBps(rule.fee_drag_bps);
     return {
       kind: 'proxy',
       source_symbol: sourceSymbol,
       ...(trimmedLabel && trimmedLabel !== sourceSymbol ? { label: trimmedLabel.slice(0, 80) } : {}),
+      ...(cleanBps !== 0 ? { fee_drag_bps: cleanBps } : {}),
     };
   }
-  const source: BackfillSource =
-    rule.source.kind === 'ticker'
-      ? { kind: 'ticker', symbol: normalizeTickerSymbol(rule.source.symbol) }
-      : rule.source.kind === 'stored_index'
-        ? { kind: 'stored_index', symbol: rule.source.symbol.trim().toUpperCase() }
-        : {
-            kind: 'portfolio',
-            portfolio: normalizePortfolio(rule.source.portfolio),
-            ...(rule.source.inception_mode === 'available_slices'
-              ? { inception_mode: 'available_slices' as InceptionMode }
-              : {}),
-          };
-
+  if (rule.kind === 'date_switch') {
+    const prior = normalizeBackfillSource(rule.prior);
+    const after = normalizeBackfillSource(rule.after);
+    const switchDate = rule.switch_date.trim();
+    const trimmedLabel = rule.label?.trim();
+    const cleanBps = normalizeFeeDragBps(rule.fee_drag_bps);
+    return {
+      kind: 'date_switch',
+      prior,
+      after,
+      switch_date: switchDate,
+      ...(trimmedLabel ? { label: trimmedLabel.slice(0, 80) } : {}),
+      ...(cleanBps !== 0 ? { fee_drag_bps: cleanBps } : {}),
+    };
+  }
+  const source = normalizeBackfillSource(rule.source);
   const fallbackLabel =
     source.kind === 'portfolio' ? source.portfolio.name : source.symbol;
   const cleanLabel = (rule.label.trim() || fallbackLabel).slice(0, 80);
-  const cleanBps = Number(
-    Math.min(
-      MAX_PRICE_FEED_FEE_DRAG_BPS,
-      Math.max(-MAX_PRICE_FEED_FEE_DRAG_BPS, rule.fee_drag_bps || 0)
-    ).toFixed(4)
-  );
+  const cleanBps = normalizeFeeDragBps(rule.fee_drag_bps);
   const boundary: SpliceBoundary =
     rule.boundary?.kind === 'before_date'
       ? { kind: 'before_date', date: rule.boundary.date.trim() }
@@ -448,11 +492,17 @@ export function collectPortfolioMarketTickers(portfolio: Portfolio): string[] {
   return [...seen];
 }
 
+function backfillSourceDeps(src: BackfillSource): string[] {
+  if (src.kind === 'ticker') return [normalizeTickerSymbol(src.symbol)];
+  if (src.kind === 'portfolio') return collectLeafTickers(src.portfolio);
+  return [];
+}
+
 function ruleDependencies(rule: PriceFeedRule): string[] {
   if (rule.kind === 'proxy') return [normalizeTickerSymbol(rule.source_symbol)];
-  if (rule.kind === 'stitch') {
-    if (rule.source.kind === 'ticker') return [normalizeTickerSymbol(rule.source.symbol)];
-    if (rule.source.kind === 'portfolio') return collectLeafTickers(rule.source.portfolio);
+  if (rule.kind === 'stitch') return backfillSourceDeps(rule.source);
+  if (rule.kind === 'date_switch') {
+    return [...backfillSourceDeps(rule.prior), ...backfillSourceDeps(rule.after)];
   }
   return [];
 }
@@ -510,6 +560,9 @@ function countUserPortfolioBackfills(overrides: Readonly<Record<string, PriceFee
   for (const rule of Object.values(overrides)) {
     if (rule.kind === 'stitch' && rule.source.kind === 'portfolio') {
       count += 1;
+    } else if (rule.kind === 'date_switch') {
+      if (rule.prior.kind === 'portfolio') count += 1;
+      if (rule.after.kind === 'portfolio') count += 1;
     }
   }
   return count;
@@ -584,6 +637,25 @@ export function validatePriceFeedOverride(
         ok: false,
         error: `Synthetic portfolio for "${target}" cannot hold "${target}" inside its allocations.`,
       };
+    }
+  }
+  if (normalizedRule.kind === 'date_switch') {
+    for (const [legName, leg] of [
+      ['prior', normalizedRule.prior],
+      ['after', normalizedRule.after],
+    ] as const) {
+      if (leg.kind === 'ticker' && leg.symbol === target) {
+        return {
+          ok: false,
+          error: `Date switch ${legName} source for "${target}" cannot reference itself.`,
+        };
+      }
+      if (leg.kind === 'portfolio' && collectLeafTickers(leg.portfolio).includes(target)) {
+        return {
+          ok: false,
+          error: `Date switch ${legName} synthetic portfolio for "${target}" cannot hold "${target}".`,
+        };
+      }
     }
   }
 
@@ -701,6 +773,21 @@ export function describeSourceProvider(symbol: string): 'Yahoo / Market' | 'Defi
   return 'Yahoo / Market';
 }
 
+function formatFeeBpsSuffix(bps: number | undefined): string {
+  const val = bps ?? 0;
+  if (val > 0) return ` · ${val} bps/yr drag`;
+  if (val < 0) return ` · +${Math.abs(val)} bps/yr fee addback`;
+  return '';
+}
+
+function formatBackfillSourceLabel(source: BackfillSource, fallbackLabel?: string): string {
+  if (source.kind === 'ticker') return source.symbol;
+  if (source.kind === 'stored_index') return `${fallbackLabel || source.symbol} (${source.symbol})`;
+  return `Synthetic portfolio (${source.portfolio.name}${
+    source.inception_mode === 'available_slices' ? ' · staggered inception' : ''
+  })`;
+}
+
 export function formatPriceFeedSummary(rule: PriceFeedRule): string {
   if (rule.kind === 'direct') {
     return 'Raw live feed only (default proxy/backfill disabled)';
@@ -708,27 +795,20 @@ export function formatPriceFeedSummary(rule: PriceFeedRule): string {
   if (rule.kind === 'proxy') {
     const labelPart =
       rule.label && rule.label !== rule.source_symbol ? ` (${rule.label})` : '';
-    return `Full history → ${rule.source_symbol}${labelPart}`;
+    return `Full history → ${rule.source_symbol}${labelPart}${formatFeeBpsSuffix(rule.fee_drag_bps)}`;
   }
-  const sourcePart =
-    rule.source.kind === 'ticker'
-      ? rule.source.symbol
-      : rule.source.kind === 'stored_index'
-        ? `${rule.label} (${rule.source.symbol})`
-        : `Synthetic portfolio (${rule.source.portfolio.name}${
-            rule.source.inception_mode === 'available_slices' ? ' · staggered inception' : ''
-          })`;
+  if (rule.kind === 'date_switch') {
+    const priorLabel = formatBackfillSourceLabel(rule.prior);
+    const afterLabel = formatBackfillSourceLabel(rule.after);
+    const prefix = rule.label ? `${rule.label}: ` : '';
+    return `${prefix}${priorLabel} → ${afterLabel} on ${rule.switch_date}${formatFeeBpsSuffix(rule.fee_drag_bps)}`;
+  }
+  const sourcePart = formatBackfillSourceLabel(rule.source, rule.label);
   const boundaryPart =
     rule.boundary.kind === 'before_date'
       ? `before ${rule.boundary.date}`
       : 'before live inception';
-  const feePart =
-    rule.fee_drag_bps > 0
-      ? ` · ${rule.fee_drag_bps} bps/yr drag`
-      : rule.fee_drag_bps < 0
-        ? ` · +${Math.abs(rule.fee_drag_bps)} bps/yr fee addback`
-        : '';
-  return `Stitch ${sourcePart} ${boundaryPart}${feePart}`;
+  return `Stitch ${sourcePart} ${boundaryPart}${formatFeeBpsSuffix(rule.fee_drag_bps)}`;
 }
 
 export function priceFeedOverridesSignature(

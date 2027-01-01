@@ -9,8 +9,8 @@ use crate::benchmarks::{BENCHMARKS, BenchmarkDef};
 use crate::error::BacktestError;
 use crate::fees::resolve_expense_ratio_with_map;
 use crate::market_data::{
-    Backfill, BackfillSource, InceptionMode, PriceFeedRule, PriceSource, SpliceBoundary,
-    dbmf_backfill_portfolio, gde_backfill_portfolio, rsbt_backfill_portfolio,
+    Backfill, BackfillSource, DateSwitchRule, InceptionMode, PriceFeedRule, PriceSource,
+    SpliceBoundary, dbmf_backfill_portfolio, gde_backfill_portfolio, rsbt_backfill_portfolio,
     rsst_backfill_portfolio,
 };
 use crate::portfolio::Portfolio;
@@ -40,10 +40,11 @@ fn truncate_error_preview(raw: &str) -> String {
 }
 
 /// Full-history proxy substitution rule (e.g. `GLDM -> GLD`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ProxyRule {
     pub source_symbol: String,
     pub label: String,
+    pub fee_drag_bps: f64,
 }
 
 /// Validates a store-only index identifier (`IDX-*`, 5..=32 ASCII `[A-Z0-9_-]`).
@@ -73,12 +74,99 @@ fn sanitize_rule_label(raw: &str, fallback: &str) -> String {
     }
 }
 
-/// Immutable, injectable registry of ticker proxies, pre-inception backfills, benchmarks, and
-/// known ETF expense ratios.
+fn validate_fee_drag_bps(target: &str, fee_drag_bps: f64) -> Result<(), BacktestError> {
+    if !fee_drag_bps.is_finite()
+        || !(-MAX_PRICE_FEED_FEE_DRAG_BPS..=MAX_PRICE_FEED_FEE_DRAG_BPS).contains(&fee_drag_bps)
+    {
+        return Err(BacktestError::Validation(format!(
+            "Price feed fee_drag_bps for '{target}' must be between -{MAX_PRICE_FEED_FEE_DRAG_BPS} and {MAX_PRICE_FEED_FEE_DRAG_BPS}."
+        )));
+    }
+    Ok(())
+}
+
+fn validate_iso_cutoff_date(date: &str, field: &'static str) -> Result<String, BacktestError> {
+    let trimmed = date.trim();
+    if trimmed.len() != 10 || NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_err() {
+        return Err(BacktestError::InvalidDate {
+            field,
+            value: truncate_error_preview(trimmed),
+        });
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_backfill_source(
+    target: &str,
+    source: &BackfillSource,
+    rule_kind: &str,
+    user_portfolio_backfills: &mut usize,
+) -> Result<(BackfillSource, String), BacktestError> {
+    match source {
+        BackfillSource::Ticker { symbol } => {
+            let norm_sym = normalize_ticker(symbol)?;
+            if norm_sym == target {
+                return Err(BacktestError::Validation(format!(
+                    "Price feed {rule_kind} for '{target}' cannot reference itself."
+                )));
+            }
+            Ok((
+                BackfillSource::Ticker {
+                    symbol: norm_sym.clone(),
+                },
+                norm_sym,
+            ))
+        }
+        BackfillSource::StoredIndex { symbol } => {
+            let norm_idx = symbol.trim().to_ascii_uppercase();
+            if !is_valid_stored_index_symbol(&norm_idx) {
+                return Err(BacktestError::Validation(format!(
+                    "Invalid stored index symbol '{}' for '{target}' (expected IDX-*).",
+                    truncate_error_preview(symbol.trim())
+                )));
+            }
+            Ok((
+                BackfillSource::StoredIndex {
+                    symbol: norm_idx.clone(),
+                },
+                norm_idx,
+            ))
+        }
+        BackfillSource::Portfolio {
+            portfolio,
+            inception_mode,
+        } => {
+            *user_portfolio_backfills += 1;
+            if *user_portfolio_backfills > MAX_USER_PORTFOLIO_BACKFILLS {
+                return Err(BacktestError::Validation(format!(
+                    "At most {MAX_USER_PORTFOLIO_BACKFILLS} custom synthetic portfolio backfills are allowed per request."
+                )));
+            }
+            let validated = portfolio.validate()?;
+            if validated.leaf_tickers().iter().any(|leaf| leaf == target) {
+                return Err(BacktestError::Validation(format!(
+                    "Synthetic portfolio backfill for '{target}' cannot reference '{target}'."
+                )));
+            }
+            let fallback = validated.name.clone();
+            Ok((
+                BackfillSource::Portfolio {
+                    portfolio: Box::new(validated),
+                    inception_mode: *inception_mode,
+                },
+                fallback,
+            ))
+        }
+    }
+}
+
+/// Immutable, injectable registry of ticker proxies, pre-inception backfills, date switches,
+/// benchmarks, and known ETF expense ratios.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AssetCatalog {
     proxies: BTreeMap<String, ProxyRule>,
     backfills: BTreeMap<String, Backfill>,
+    date_switches: BTreeMap<String, DateSwitchRule>,
     direct_overrides: BTreeSet<String>,
     benchmarks: Vec<BenchmarkDef>,
     expense_ratios: BTreeMap<String, f64>,
@@ -91,6 +179,7 @@ impl AssetCatalog {
         Self {
             proxies: BTreeMap::new(),
             backfills: BTreeMap::new(),
+            date_switches: BTreeMap::new(),
             direct_overrides: BTreeSet::new(),
             benchmarks: Vec::new(),
             expense_ratios: BTreeMap::new(),
@@ -98,12 +187,13 @@ impl AssetCatalog {
     }
 
     /// Forces `logical_symbol` to load strictly from its raw live market feed (removing any
-    /// proxy/backfill and suppressing automatic on-chain DefiLlama stitching).
+    /// proxy/backfill/date-switch and suppressing automatic on-chain DefiLlama stitching).
     #[must_use]
     pub fn with_direct(mut self, logical_symbol: impl Into<String>) -> Self {
         let sym = logical_symbol.into();
         self.proxies.remove(&sym);
         self.backfills.remove(&sym);
+        self.date_switches.remove(&sym);
         self.direct_overrides.insert(sym);
         self
     }
@@ -111,21 +201,50 @@ impl AssetCatalog {
     /// Registers a full-history proxy substitution (`logical_symbol -> source_symbol`).
     #[must_use]
     pub fn with_proxy(
-        mut self,
+        self,
         logical_symbol: impl Into<String>,
         source_symbol: impl Into<String>,
         label: impl Into<String>,
     ) -> Self {
+        self.with_proxy_fee_drag(logical_symbol, source_symbol, label, 0.0)
+    }
+
+    /// Registers a full-history proxy substitution with signed annualized `fee_drag_bps`.
+    #[must_use]
+    pub fn with_proxy_fee_drag(
+        mut self,
+        logical_symbol: impl Into<String>,
+        source_symbol: impl Into<String>,
+        label: impl Into<String>,
+        fee_drag_bps: f64,
+    ) -> Self {
         let sym = logical_symbol.into();
         self.backfills.remove(&sym);
+        self.date_switches.remove(&sym);
         self.direct_overrides.remove(&sym);
         self.proxies.insert(
             sym,
             ProxyRule {
                 source_symbol: source_symbol.into(),
                 label: label.into(),
+                fee_drag_bps,
             },
         );
+        self
+    }
+
+    /// Registers a ratio-adjusted date-switch feed rule for `logical_symbol`.
+    #[must_use]
+    pub fn with_date_switch(
+        mut self,
+        logical_symbol: impl Into<String>,
+        rule: DateSwitchRule,
+    ) -> Self {
+        let sym = logical_symbol.into();
+        self.proxies.remove(&sym);
+        self.backfills.remove(&sym);
+        self.direct_overrides.remove(&sym);
+        self.date_switches.insert(sym, rule);
         self
     }
 
@@ -142,6 +261,7 @@ impl AssetCatalog {
     ) -> Self {
         let sym = logical_symbol.into();
         self.proxies.remove(&sym);
+        self.date_switches.remove(&sym);
         self.direct_overrides.remove(&sym);
         self.backfills.insert(
             sym,
@@ -168,6 +288,7 @@ impl AssetCatalog {
     ) -> Self {
         let sym = logical_symbol.into();
         self.proxies.remove(&sym);
+        self.date_switches.remove(&sym);
         self.direct_overrides.remove(&sym);
         self.backfills.insert(
             sym,
@@ -213,6 +334,7 @@ impl AssetCatalog {
     ) -> Self {
         let sym = logical_symbol.into();
         self.proxies.remove(&sym);
+        self.date_switches.remove(&sym);
         self.direct_overrides.remove(&sym);
         self.backfills.insert(
             sym,
@@ -253,6 +375,7 @@ impl AssetCatalog {
                 PriceFeedRule::Proxy {
                     source_symbol: proxy.source_symbol.clone(),
                     label: (proxy.label != proxy.source_symbol).then(|| proxy.label.clone()),
+                    fee_drag_bps: proxy.fee_drag_bps,
                 },
             );
         }
@@ -264,6 +387,18 @@ impl AssetCatalog {
                     label: backfill.label.clone(),
                     fee_drag_bps: backfill.fee_drag_bps,
                     boundary: backfill.boundary.clone(),
+                },
+            );
+        }
+        for (sym, rule) in &self.date_switches {
+            out.insert(
+                sym.clone(),
+                PriceFeedRule::DateSwitch {
+                    prior: rule.prior.clone(),
+                    after: rule.after.clone(),
+                    switch_date: rule.switch_date.clone(),
+                    label: Some(rule.label.clone()),
+                    fee_drag_bps: rule.fee_drag_bps,
                 },
             );
         }
@@ -308,7 +443,9 @@ impl AssetCatalog {
                 PriceFeedRule::Proxy {
                     source_symbol,
                     label,
+                    fee_drag_bps,
                 } => {
+                    validate_fee_drag_bps(&target, *fee_drag_bps)?;
                     let source = normalize_ticker(source_symbol)?;
                     if source == target {
                         return Err(BacktestError::Validation(format!(
@@ -319,7 +456,7 @@ impl AssetCatalog {
                         .as_deref()
                         .map(|l| sanitize_rule_label(l, &source))
                         .unwrap_or_else(|| source.clone());
-                    self = self.with_proxy(target, source, resolved_label);
+                    self = self.with_proxy_fee_drag(target, source, resolved_label, *fee_drag_bps);
                 }
                 PriceFeedRule::Stitch {
                     source,
@@ -327,91 +464,22 @@ impl AssetCatalog {
                     fee_drag_bps,
                     boundary,
                 } => {
-                    if !fee_drag_bps.is_finite()
-                        || *fee_drag_bps < -MAX_PRICE_FEED_FEE_DRAG_BPS
-                        || *fee_drag_bps > MAX_PRICE_FEED_FEE_DRAG_BPS
-                    {
-                        return Err(BacktestError::Validation(format!(
-                            "Price feed fee_drag_bps for '{target}' must be between -{MAX_PRICE_FEED_FEE_DRAG_BPS} and {MAX_PRICE_FEED_FEE_DRAG_BPS}."
-                        )));
-                    }
+                    validate_fee_drag_bps(&target, *fee_drag_bps)?;
                     let clean_boundary = match boundary {
                         SpliceBoundary::LiveInception => SpliceBoundary::LiveInception,
-                        SpliceBoundary::BeforeDate { date } => {
-                            let trimmed = date.trim();
-                            if trimmed.len() != 10
-                                || NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_err()
-                            {
-                                return Err(BacktestError::InvalidDate {
-                                    field: "price_feeds.boundary.date",
-                                    value: truncate_error_preview(trimmed),
-                                });
-                            }
-                            SpliceBoundary::BeforeDate {
-                                date: trimmed.to_string(),
-                            }
-                        }
+                        SpliceBoundary::BeforeDate { date } => SpliceBoundary::BeforeDate {
+                            date: validate_iso_cutoff_date(date, "price_feeds.boundary.date")?,
+                        },
                     };
-
-                    let (clean_source, default_label) = match source {
-                        BackfillSource::Ticker { symbol } => {
-                            let norm_sym = normalize_ticker(symbol)?;
-                            if norm_sym == target {
-                                return Err(BacktestError::Validation(format!(
-                                    "Price feed stitch for '{target}' cannot reference itself."
-                                )));
-                            }
-                            (
-                                BackfillSource::Ticker {
-                                    symbol: norm_sym.clone(),
-                                },
-                                norm_sym,
-                            )
-                        }
-                        BackfillSource::StoredIndex { symbol } => {
-                            let norm_idx = symbol.trim().to_ascii_uppercase();
-                            if !is_valid_stored_index_symbol(&norm_idx) {
-                                return Err(BacktestError::Validation(format!(
-                                    "Invalid stored index symbol '{}' for '{target}' (expected IDX-*).",
-                                    truncate_error_preview(symbol.trim())
-                                )));
-                            }
-                            (
-                                BackfillSource::StoredIndex {
-                                    symbol: norm_idx.clone(),
-                                },
-                                norm_idx,
-                            )
-                        }
-                        BackfillSource::Portfolio {
-                            portfolio,
-                            inception_mode,
-                        } => {
-                            user_portfolio_backfills += 1;
-                            if user_portfolio_backfills > MAX_USER_PORTFOLIO_BACKFILLS {
-                                return Err(BacktestError::Validation(format!(
-                                    "At most {MAX_USER_PORTFOLIO_BACKFILLS} custom synthetic portfolio backfills are allowed per request."
-                                )));
-                            }
-                            let validated = portfolio.validate()?;
-                            if validated.leaf_tickers().iter().any(|leaf| leaf == &target) {
-                                return Err(BacktestError::Validation(format!(
-                                    "Synthetic portfolio backfill for '{target}' cannot reference '{target}'."
-                                )));
-                            }
-                            let fallback = validated.name.clone();
-                            (
-                                BackfillSource::Portfolio {
-                                    portfolio: Box::new(validated),
-                                    inception_mode: *inception_mode,
-                                },
-                                fallback,
-                            )
-                        }
-                    };
-
+                    let (clean_source, default_label) = validate_backfill_source(
+                        &target,
+                        source,
+                        "stitch",
+                        &mut user_portfolio_backfills,
+                    )?;
                     let clean_label = sanitize_rule_label(label, &default_label);
                     self.proxies.remove(&target);
+                    self.date_switches.remove(&target);
                     self.direct_overrides.remove(&target);
                     self.backfills.insert(
                         target,
@@ -420,6 +488,44 @@ impl AssetCatalog {
                             label: clean_label,
                             fee_drag_bps: *fee_drag_bps,
                             boundary: clean_boundary,
+                        },
+                    );
+                }
+                PriceFeedRule::DateSwitch {
+                    prior,
+                    after,
+                    switch_date,
+                    label,
+                    fee_drag_bps,
+                } => {
+                    validate_fee_drag_bps(&target, *fee_drag_bps)?;
+                    let clean_date =
+                        validate_iso_cutoff_date(switch_date, "price_feeds.switch_date")?;
+                    let (clean_prior, prior_label) = validate_backfill_source(
+                        &target,
+                        prior,
+                        "date_switch.prior",
+                        &mut user_portfolio_backfills,
+                    )?;
+                    let (clean_after, after_label) = validate_backfill_source(
+                        &target,
+                        after,
+                        "date_switch.after",
+                        &mut user_portfolio_backfills,
+                    )?;
+                    let default_label = format!("{prior_label} → {after_label} ({clean_date})");
+                    let clean_label = label
+                        .as_deref()
+                        .map(|l| sanitize_rule_label(l, &default_label))
+                        .unwrap_or(default_label);
+                    self = self.with_date_switch(
+                        target,
+                        DateSwitchRule {
+                            prior: clean_prior,
+                            after: clean_after,
+                            switch_date: clean_date,
+                            label: clean_label,
+                            fee_drag_bps: *fee_drag_bps,
                         },
                     );
                 }
@@ -440,6 +546,19 @@ impl AssetCatalog {
                 BackfillSource::StoredIndex { .. } => Vec::new(),
                 BackfillSource::Portfolio { portfolio, .. } => portfolio.leaf_tickers(),
             };
+        }
+        if let Some(switch) = self.date_switches.get(symbol) {
+            let mut deps = Vec::new();
+            for src in [&switch.prior, &switch.after] {
+                match src {
+                    BackfillSource::Ticker { symbol } => deps.push(symbol.clone()),
+                    BackfillSource::StoredIndex { .. } => {}
+                    BackfillSource::Portfolio { portfolio, .. } => {
+                        deps.extend(portfolio.leaf_tickers());
+                    }
+                }
+            }
+            return deps;
         }
         Vec::new()
     }
@@ -481,7 +600,12 @@ impl AssetCatalog {
 
         let mut visiting = std::collections::HashSet::new();
         let mut memo_height = std::collections::HashMap::new();
-        for key in self.proxies.keys().chain(self.backfills.keys()) {
+        for key in self
+            .proxies
+            .keys()
+            .chain(self.backfills.keys())
+            .chain(self.date_switches.keys())
+        {
             dfs(self, key, &mut visiting, &mut memo_height)?;
         }
         Ok(())
@@ -501,7 +625,11 @@ impl AssetCatalog {
             return PriceSource::Proxy {
                 source_symbol: proxy.source_symbol.clone(),
                 label: proxy.label.clone(),
+                fee_drag_bps: proxy.fee_drag_bps,
             };
+        }
+        if let Some(switch) = self.date_switches.get(symbol) {
+            return PriceSource::DateSwitch(switch.clone());
         }
         if let Some(backfill) = self.backfills.get(symbol) {
             return PriceSource::Live {
@@ -662,6 +790,7 @@ mod tests {
             PriceFeedRule::Proxy {
                 source_symbol: "dl:coingecko:hyperliquid".to_string(),
                 label: Some("Hyperliquid".to_string()),
+                fee_drag_bps: 0.0,
             },
         );
 
@@ -681,6 +810,7 @@ mod tests {
             PriceSource::Proxy {
                 source_symbol: "dl:coingecko:hyperliquid".to_string(),
                 label: "Hyperliquid".to_string(),
+                fee_drag_bps: 0.0,
             }
         );
 
@@ -691,6 +821,7 @@ mod tests {
             PriceFeedRule::Proxy {
                 source_symbol: "BBB".to_string(),
                 label: None,
+                fee_drag_bps: 0.0,
             },
         );
         cyclic.insert(
@@ -698,6 +829,7 @@ mod tests {
             PriceFeedRule::Proxy {
                 source_symbol: "AAA".to_string(),
                 label: None,
+                fee_drag_bps: 0.0,
             },
         );
         let err = AssetCatalog::empty()
@@ -718,6 +850,7 @@ mod tests {
             PriceFeedRule::Proxy {
                 source_symbol: "BTC-USD".to_string(),
                 label: None,
+                fee_drag_bps: 0.0,
             },
         );
         let irx_err = AssetCatalog::default()
@@ -802,6 +935,7 @@ mod tests {
                 PriceFeedRule::Proxy {
                     source_symbol: "L3".to_string(),
                     label: None,
+                    fee_drag_bps: 0.0,
                 },
             );
         }
@@ -810,6 +944,7 @@ mod tests {
             PriceFeedRule::Proxy {
                 source_symbol: "SPY".to_string(),
                 label: None,
+                fee_drag_bps: 0.0,
             },
         );
         AssetCatalog::empty()
@@ -822,11 +957,100 @@ mod tests {
             PriceFeedRule::Proxy {
                 source_symbol: "VOO".to_string(),
                 label: None,
+                fee_drag_bps: 0.0,
             },
         );
         let depth_err = AssetCatalog::empty()
             .with_overrides(&diamond)
             .expect_err("depth-5 chain must fail");
         assert!(depth_err.to_string().contains("maximum depth"));
+    }
+
+    #[test]
+    fn date_switch_validates_dates_detects_cycles_and_supports_proxy_fee_drag() {
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            "MYEQ".to_string(),
+            PriceFeedRule::DateSwitch {
+                prior: BackfillSource::Ticker {
+                    symbol: "VFINX".to_string(),
+                },
+                after: BackfillSource::Ticker {
+                    symbol: "VOO".to_string(),
+                },
+                switch_date: "2010-09-07".to_string(),
+                label: None,
+                fee_drag_bps: -15.0,
+            },
+        );
+        overrides.insert(
+            "CHEAPGLD".to_string(),
+            PriceFeedRule::Proxy {
+                source_symbol: "GLD".to_string(),
+                label: Some("GLD (-30 bps)".to_string()),
+                fee_drag_bps: -30.0,
+            },
+        );
+        let catalog = AssetCatalog::empty()
+            .with_overrides(&overrides)
+            .expect("valid date switch and signed proxy fee drag");
+        assert!(matches!(
+            catalog.resolve_price_source("MYEQ"),
+            PriceSource::DateSwitch(DateSwitchRule { fee_drag_bps, .. }) if (fee_drag_bps + 15.0).abs() < 1e-9
+        ));
+        assert!(matches!(
+            catalog.resolve_price_source("CHEAPGLD"),
+            PriceSource::Proxy { fee_drag_bps, .. } if (fee_drag_bps + 30.0).abs() < 1e-9
+        ));
+
+        // Cycle via date switch after leg must be rejected
+        let mut cyclic = BTreeMap::new();
+        cyclic.insert(
+            "AAA".to_string(),
+            PriceFeedRule::DateSwitch {
+                prior: BackfillSource::Ticker {
+                    symbol: "SPY".to_string(),
+                },
+                after: BackfillSource::Ticker {
+                    symbol: "BBB".to_string(),
+                },
+                switch_date: "2020-01-01".to_string(),
+                label: None,
+                fee_drag_bps: 0.0,
+            },
+        );
+        cyclic.insert(
+            "BBB".to_string(),
+            PriceFeedRule::Proxy {
+                source_symbol: "AAA".to_string(),
+                label: None,
+                fee_drag_bps: 0.0,
+            },
+        );
+        assert!(
+            AssetCatalog::empty()
+                .with_overrides(&cyclic)
+                .unwrap_err()
+                .to_string()
+                .contains("Cyclic")
+        );
+
+        // Apply fee drag increases return on negative bps, reduces on positive bps
+        let bars = vec![
+            crate::models::DailyBar {
+                date: "2020-01-01".to_string(),
+                close: 100.0,
+                adj_close: 100.0,
+            },
+            crate::models::DailyBar {
+                date: "2021-01-01".to_string(),
+                close: 100.0,
+                adj_close: 100.0,
+            },
+        ];
+        let dragged = crate::market_data::apply_fee_drag_to_bars(bars.clone(), 100.0);
+        assert!(dragged[1].adj_close < 99.1 && dragged[1].adj_close > 98.9);
+        let credited = crate::market_data::apply_fee_drag_to_bars(bars, -100.0);
+        assert!(credited[1].adj_close > 100.9 && credited[1].adj_close < 101.1);
     }
 }
