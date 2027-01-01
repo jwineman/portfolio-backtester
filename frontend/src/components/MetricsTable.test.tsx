@@ -302,4 +302,156 @@ describe('MetricsTable', () => {
     expect(screen.getByText('1.1y')).toBeInTheDocument();
     expect(screen.getByText('1.35')).toBeInTheDocument();
   });
+
+  it('shows capture ratios, best/worst year, and % positive months only in All metrics with sorting and best-in-column highlighting', async () => {
+    const user = userEvent.setup();
+    const view = makeView();
+    // 3 strategies + 1 null/unlisted ticker across 2022–2023 (with 2021-12-31 opening baseline stub)
+    // Monthly transitions:
+    //   2022-06: VT +10% (100->110),  RAZOR_SHARPE +15% (100->115), BOGLE +6% (100->106)
+    //   2022-12: VT -20% (110->88),   RAZOR_SHARPE -25% (115->86.25), BOGLE +2% (106->108.12)
+    //   2023-06: VT +20% (88->105.6), RAZOR_SHARPE +25% (86.25->107.8125), BOGLE +5% (108.12->113.526)
+    //   2023-12: VT -5%  (105.6->100.32), RAZOR_SHARPE -10% (107.8125->97.03125), BOGLE -1% (113.526->112.39074)
+    view.series = [
+      {
+        date: '2021-12-31',
+        benchmarks: { BOGLE: 100, RAZOR_SHARPE: 100, VT: 100 },
+        benchmark_dds: {},
+        rebalanced: false,
+      },
+      {
+        date: '2022-06-30',
+        benchmarks: { BOGLE: 106, RAZOR_SHARPE: 115, VT: 110 },
+        benchmark_dds: {},
+        rebalanced: false,
+      },
+      {
+        date: '2022-12-30',
+        benchmarks: { BOGLE: 108.12, RAZOR_SHARPE: 86.25, VT: 88 },
+        benchmark_dds: {},
+        rebalanced: false,
+      },
+      {
+        date: '2023-06-30',
+        benchmarks: { BOGLE: 113.526, RAZOR_SHARPE: 107.8125, VT: 105.6 },
+        benchmark_dds: {},
+        rebalanced: false,
+      },
+      {
+        date: '2023-12-29',
+        benchmarks: { BOGLE: 112.39074, RAZOR_SHARPE: 97.03125, VT: 100.32 },
+        benchmark_dds: {},
+        rebalanced: false,
+      },
+    ];
+
+    render(
+      <MetricsTable
+        data={view}
+        hidden={{}}
+        selectedKey="BOGLE"
+        onSelect={vi.fn()}
+        benchmarkTicker="VT"
+      />
+    );
+
+    // Compact view must stay clean and hide all 5 new columns
+    expect(screen.queryByRole('button', { name: /upside capture/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /downside capture/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /best year/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /worst year/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /% pos\. months/i })).not.toBeInTheDocument();
+
+    // Switch to All metrics
+    await user.click(screen.getByRole('button', { name: /all metrics/i }));
+
+    expect(screen.getByRole('button', { name: /upside capture/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /downside capture/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /best year/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /worst year/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /% pos\. months/i })).toBeInTheDocument();
+
+    const getRowOrder = () =>
+      screen
+        .getAllByRole('row')
+        .slice(1)
+        .map((row) => within(row).getAllByRole('cell')[0].textContent ?? '');
+
+    // Best-in-column emerald highlights:
+    // - Upside Capture: RAZOR_SHARPE (highest)
+    // - Downside Capture: BOGLE (lowest, negative!)
+    // - Best Year: VT (+14.0% in 2023 > RAZOR_SHARPE +12.5% > BOGLE +8.1%)
+    // - Worst Year: BOGLE (+4.0% in 2023 is least negative / max)
+    // - % Pos. Months: BOGLE (75.0% > 50.0% = 50.0%)
+    const headers = screen.getAllByRole('columnheader').map((th) => th.textContent?.trim() ?? '');
+    const upsideIdx = headers.findIndex((h) => /upside capture/i.test(h));
+    const downsideIdx = headers.findIndex((h) => /downside capture/i.test(h));
+    const bestYearIdx = headers.findIndex((h) => /best year/i.test(h));
+    const worstYearIdx = headers.findIndex((h) => /worst year/i.test(h));
+    const posMonthsIdx = headers.findIndex((h) => /% pos\. months/i.test(h));
+
+    const rsRow = screen.getByText('Razor Sharpe').closest('tr')!;
+    const vtRow = screen.getByText('Global Stock Market').closest('tr')!;
+    const bogleRow = screen.getByText('Bogle 3-Fund').closest('tr')!;
+
+    expect(within(rsRow).getAllByRole('cell')[upsideIdx].innerHTML).toContain('text-emerald-400');
+    expect(within(vtRow).getAllByRole('cell')[upsideIdx].innerHTML).not.toContain('text-emerald-400');
+    expect(within(bogleRow).getAllByRole('cell')[downsideIdx].innerHTML).toContain('text-emerald-400');
+    expect(within(rsRow).getAllByRole('cell')[downsideIdx].innerHTML).not.toContain('text-emerald-400');
+    expect(within(vtRow).getAllByRole('cell')[bestYearIdx].innerHTML).toContain('text-emerald-400');
+    expect(within(vtRow).getAllByRole('cell')[bestYearIdx].textContent).toContain('+14.0%');
+    expect(within(bogleRow).getAllByRole('cell')[worstYearIdx].innerHTML).toContain('text-emerald-400');
+    expect(within(bogleRow).getAllByRole('cell')[worstYearIdx].textContent).toContain('+3.9%');
+    expect(within(bogleRow).getAllByRole('cell')[posMonthsIdx].innerHTML).toContain('text-emerald-400');
+    expect(within(bogleRow).getAllByRole('cell')[posMonthsIdx].textContent).toBe('75.0%');
+
+    // Upside Capture sorts descending first (null last)
+    await user.click(screen.getByRole('button', { name: /upside capture/i }));
+    expect(getRowOrder()).toEqual([
+      expect.stringContaining('Razor Sharpe'),
+      expect.stringContaining('Global Stock Market'),
+      expect.stringContaining('Bogle 3-Fund'),
+      expect.stringContaining('Unknown Fee Fund'),
+    ]);
+
+    // Downside Capture sorts ascending first (lowest / negative first, null last)
+    await user.click(screen.getByRole('button', { name: /downside capture/i }));
+    expect(getRowOrder()).toEqual([
+      expect.stringContaining('Bogle 3-Fund'),
+      expect.stringContaining('Global Stock Market'),
+      expect.stringContaining('Razor Sharpe'),
+      expect.stringContaining('Unknown Fee Fund'),
+    ]);
+    // Second click reverses Downside Capture while keeping null last
+    await user.click(screen.getByRole('button', { name: /downside capture/i }));
+    expect(getRowOrder()).toEqual([
+      expect.stringContaining('Razor Sharpe'),
+      expect.stringContaining('Global Stock Market'),
+      expect.stringContaining('Bogle 3-Fund'),
+      expect.stringContaining('Unknown Fee Fund'),
+    ]);
+
+    // Best Year sorts descending first (null last)
+    await user.click(screen.getByRole('button', { name: /best year/i }));
+    expect(getRowOrder()).toEqual([
+      expect.stringContaining('Global Stock Market'),
+      expect.stringContaining('Razor Sharpe'),
+      expect.stringContaining('Bogle 3-Fund'),
+      expect.stringContaining('Unknown Fee Fund'),
+    ]);
+
+    // Worst Year sorts descending first (least negative first, null last)
+    await user.click(screen.getByRole('button', { name: /worst year/i }));
+    expect(getRowOrder()).toEqual([
+      expect.stringContaining('Bogle 3-Fund'),
+      expect.stringContaining('Global Stock Market'),
+      expect.stringContaining('Razor Sharpe'),
+      expect.stringContaining('Unknown Fee Fund'),
+    ]);
+
+    // % Pos. Months sorts descending first (null last)
+    await user.click(screen.getByRole('button', { name: /% pos\. months/i }));
+    expect(getRowOrder()[0]).toContain('Bogle 3-Fund');
+    expect(getRowOrder()[3]).toContain('Unknown Fee Fund');
+  });
 });
