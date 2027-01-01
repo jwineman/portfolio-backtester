@@ -403,3 +403,122 @@ export function simulateMirroredDcaSeries(
 
   return out;
 }
+
+export interface CalendarYearReturnRow {
+  year: string;
+  label: string;
+  isPartial: boolean;
+  /** Date of the baseline close (first trading day for opening year, prior year-end otherwise). */
+  periodStart: string;
+  /** Last trading day in this calendar year within the provided series. */
+  periodEnd: string;
+  /** Time-weighted decimal return per ticker (e.g. `0.179` = +17.9%), or `null` when unavailable. */
+  returns: Record<string, number | null>;
+}
+
+/**
+ * Computes calendar-year time-weighted returns (TWR) from a chronological series of closing values.
+ *
+ * Each year compounds from the prior year-end close to the current year-end close (prior-year
+ * close convention). For the opening year, the first available observation serves as the baseline.
+ * Opening years starting after Jan 7 are labeled `YYYY*`; incomplete final years ending before
+ * Dec 26 are labeled `YYYY YTD` (single-year windows that are partial on both ends use `YYYY*`).
+ */
+export function computeCalendarYearReturns(
+  series: ReadonlyArray<{
+    readonly date: string;
+    readonly benchmarks: Readonly<Record<string, number>>;
+  }>,
+  tickers: readonly string[]
+): CalendarYearReturnRow[] {
+  if (series.length < 2 || tickers.length === 0) return [];
+
+  interface YearBucket {
+    year: string;
+    firstDate: string;
+    lastDate: string;
+    firstValues: Readonly<Record<string, number>>;
+    lastValues: Readonly<Record<string, number>>;
+    count: number;
+  }
+
+  const buckets: YearBucket[] = [];
+  for (const pt of series) {
+    const year = pt.date.slice(0, 4);
+    const prev = buckets[buckets.length - 1];
+    if (prev && prev.year === year) {
+      prev.lastDate = pt.date;
+      prev.lastValues = pt.benchmarks;
+      prev.count += 1;
+    } else {
+      buckets.push({
+        year,
+        firstDate: pt.date,
+        lastDate: pt.date,
+        firstValues: pt.benchmarks,
+        lastValues: pt.benchmarks,
+        count: 1,
+      });
+    }
+  }
+
+  const rows: CalendarYearReturnRow[] = [];
+  let prevYearEnd: { date: string; values: Readonly<Record<string, number>> } | null = null;
+
+  for (let i = 0; i < buckets.length; i++) {
+    const bucket = buckets[i];
+    const isOpeningYear = i === 0;
+    const isFinalYear = i === buckets.length - 1;
+
+    // If the opening year has only a single observation, use it as the baseline for the next year
+    // rather than emitting a degenerate zero-day bar.
+    if (prevYearEnd === null && bucket.count < 2) {
+      prevYearEnd = { date: bucket.lastDate, values: bucket.lastValues };
+      continue;
+    }
+
+    const baseDate = prevYearEnd ? prevYearEnd.date : bucket.firstDate;
+    const baseValues = prevYearEnd ? prevYearEnd.values : bucket.firstValues;
+
+    const isPartialStart = isOpeningYear && bucket.firstDate > `${bucket.year}-01-07`;
+    const isPartialEnd = isFinalYear && bucket.lastDate < `${bucket.year}-12-26`;
+    const isPartial = isPartialStart || isPartialEnd;
+
+    let label = bucket.year;
+    if (isPartialStart) {
+      label = `${bucket.year}*`;
+    } else if (isPartialEnd) {
+      label = `${bucket.year} YTD`;
+    }
+
+    const returns: Record<string, number | null> = {};
+    for (const ticker of tickers) {
+      const startVal = baseValues[ticker];
+      const endVal = bucket.lastValues[ticker];
+      if (
+        typeof startVal === 'number' &&
+        Number.isFinite(startVal) &&
+        startVal > 0 &&
+        typeof endVal === 'number' &&
+        Number.isFinite(endVal)
+      ) {
+        returns[ticker] = endVal / startVal - 1;
+      } else {
+        returns[ticker] = null;
+      }
+    }
+
+    rows.push({
+      year: bucket.year,
+      label,
+      isPartial,
+      periodStart: baseDate,
+      periodEnd: bucket.lastDate,
+      returns,
+    });
+
+    prevYearEnd = { date: bucket.lastDate, values: bucket.lastValues };
+  }
+
+  return rows;
+}
