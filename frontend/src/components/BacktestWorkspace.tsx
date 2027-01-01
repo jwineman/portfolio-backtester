@@ -12,6 +12,7 @@ import {
   type InflationMode,
 } from '../lib/view/inflation';
 import { AppLink } from './AppLink';
+import { AnnualIncomeCard } from './AnnualIncomeCard';
 import { AnnualReturnsChart } from './AnnualReturnsChart';
 import { AssetAttributionCard } from './AssetAttributionCard';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
@@ -456,6 +457,12 @@ export function BacktestWorkspace() {
                       hidden={hiddenSeries}
                     />
                     <ReturnsAnalysisCard
+                      className="mt-3"
+                      data={effectiveChartView ?? effectiveView ?? commonView}
+                      hidden={hiddenSeries}
+                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    />
+                    <AnnualIncomeCard
                       className="mt-3"
                       data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
