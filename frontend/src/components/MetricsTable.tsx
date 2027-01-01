@@ -1,5 +1,9 @@
 import { ArrowUpDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import {
+  computeCaptureAndExtremeMetrics,
+  type YearExtremum,
+} from '../lib/view/captureMetrics';
 import { computeSeriesBetas } from '../lib/view/quantMetrics';
 import type { CommonBacktestView, PerformanceMetrics } from '../types';
 import { formatCurrency, formatPct, formatRatio, resolveEntryColors } from '../utils';
@@ -25,6 +29,11 @@ interface RowItem {
   expense_ratio_pct: number | null;
   metrics: PerformanceMetrics;
   beta: number | null;
+  upsideCapture: number | null;
+  downsideCapture: number | null;
+  bestYear: YearExtremum | null;
+  worstYear: YearExtremum | null;
+  positiveMonthsPct: number | null;
   mwrr: number | null;
 }
 
@@ -42,6 +51,11 @@ type SortKey =
   | 'sortino_ratio'
   | 'calmar_ratio'
   | 'beta'
+  | 'upside_capture'
+  | 'downside_capture'
+  | 'best_year'
+  | 'worst_year'
+  | 'positive_months_pct'
   | 'total_return'
   | 'final_value'
   | 'expense_ratio_pct';
@@ -82,31 +96,55 @@ export function MetricsTable({
     [data.series, data.entries, effectiveBenchmarkTicker]
   );
 
+  const captureMap = useMemo(
+    () =>
+      computeCaptureAndExtremeMetrics(
+        data.series,
+        data.entries.map((e) => e.ticker),
+        effectiveBenchmarkTicker
+      ),
+    [data.series, data.entries, effectiveBenchmarkTicker]
+  );
+
   const baseRows: RowItem[] = useMemo(() => {
     const entryColors = resolveEntryColors(data.entries);
     return data.entries
-      .map((entry) => ({
-        key: entry.ticker,
-        label: entry.label,
-        subtitle: entry.description,
-        color: entryColors.get(entry.ticker) ?? '#94a3b8',
-        isPortfolio: entry.kind === 'backtest',
-        sameWindow: entry.same_window,
-        windowLabel: !entry.same_window ? `${entry.start_date} → ${entry.end_date}` : undefined,
-        expense_ratio_pct: entry.expense_ratio_pct,
-        metrics: entry.metrics,
-        beta: betaMap.get(entry.ticker) ?? null,
-        mwrr:
-          entry.kind === 'backtest' && typeof entry.mwrr === 'number' && Number.isFinite(entry.mwrr)
-            ? entry.mwrr
-            : null,
-      }))
+      .map((entry) => {
+        const capture = captureMap.get(entry.ticker);
+        return {
+          key: entry.ticker,
+          label: entry.label,
+          subtitle: entry.description,
+          color: entryColors.get(entry.ticker) ?? '#94a3b8',
+          isPortfolio: entry.kind === 'backtest',
+          sameWindow: entry.same_window,
+          windowLabel: !entry.same_window ? `${entry.start_date} → ${entry.end_date}` : undefined,
+          expense_ratio_pct: entry.expense_ratio_pct,
+          metrics: entry.metrics,
+          beta: betaMap.get(entry.ticker) ?? null,
+          upsideCapture: capture?.upsideCapture ?? null,
+          downsideCapture: capture?.downsideCapture ?? null,
+          bestYear: capture?.bestYear ?? null,
+          worstYear: capture?.worstYear ?? null,
+          positiveMonthsPct: capture?.positiveMonthsPct ?? null,
+          mwrr:
+            entry.kind === 'backtest' && typeof entry.mwrr === 'number' && Number.isFinite(entry.mwrr)
+              ? entry.mwrr
+              : null,
+        };
+      })
       .filter((r) => !hidden[r.key]);
-  }, [data, hidden, betaMap]);
+  }, [data, hidden, betaMap, captureMap]);
 
   const hasMwrr = useMemo(() => baseRows.some((r) => r.mwrr !== null), [baseRows]);
   const hasBeta = useMemo(
     () => effectiveBenchmarkTicker !== null && baseRows.some((r) => r.beta !== null),
+    [effectiveBenchmarkTicker, baseRows]
+  );
+  const hasCapture = useMemo(
+    () =>
+      effectiveBenchmarkTicker !== null &&
+      baseRows.some((r) => r.upsideCapture !== null || r.downsideCapture !== null),
     [effectiveBenchmarkTicker, baseRows]
   );
 
@@ -123,6 +161,21 @@ export function MetricsTable({
       }
       if (sortKey === 'beta') {
         return sortNullable(a.beta, b.beta);
+      }
+      if (sortKey === 'upside_capture') {
+        return sortNullable(a.upsideCapture, b.upsideCapture);
+      }
+      if (sortKey === 'downside_capture') {
+        return sortNullable(a.downsideCapture, b.downsideCapture);
+      }
+      if (sortKey === 'best_year') {
+        return sortNullable(a.bestYear?.value ?? null, b.bestYear?.value ?? null);
+      }
+      if (sortKey === 'worst_year') {
+        return sortNullable(a.worstYear?.value ?? null, b.worstYear?.value ?? null);
+      }
+      if (sortKey === 'positive_months_pct') {
+        return sortNullable(a.positiveMonthsPct, b.positiveMonthsPct);
       }
       if (sortKey === 'mwrr') {
         return sortNullable(a.mwrr, b.mwrr);
@@ -149,14 +202,19 @@ export function MetricsTable({
         maxSharpe: NaN,
         maxSortino: NaN,
         maxCalmar: NaN,
+        maxUpsideCapture: NaN,
+        minDownsideCapture: NaN,
+        maxBestYear: NaN,
+        maxWorstYear: NaN,
+        maxPositiveMonthsPct: NaN,
         maxTotal: NaN,
         minEr: NaN,
       };
     }
+    const validNums = (vals: Array<number | null>) =>
+      vals.filter((v): v is number => v !== null && Number.isFinite(v));
     const maxCagr = Math.max(...baseRows.map((r) => r.metrics.cagr));
-    const validMwrrs = baseRows
-      .map((r) => r.mwrr)
-      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const validMwrrs = validNums(baseRows.map((r) => r.mwrr));
     const maxMwrr = validMwrrs.length > 0 ? Math.max(...validMwrrs) : NaN;
     const maxDividend = Math.max(...baseRows.map((r) => r.metrics.dividend_yield ?? 0));
     const minVol = Math.min(...baseRows.map((r) => r.metrics.annualized_volatility));
@@ -168,10 +226,18 @@ export function MetricsTable({
     const maxSharpe = Math.max(...baseRows.map((r) => r.metrics.sharpe_ratio));
     const maxSortino = Math.max(...baseRows.map((r) => r.metrics.sortino_ratio ?? 0));
     const maxCalmar = Math.max(...baseRows.map((r) => r.metrics.calmar_ratio ?? 0));
+    const validUpside = validNums(baseRows.map((r) => r.upsideCapture));
+    const maxUpsideCapture = validUpside.length > 0 ? Math.max(...validUpside) : NaN;
+    const validDownside = validNums(baseRows.map((r) => r.downsideCapture));
+    const minDownsideCapture = validDownside.length > 0 ? Math.min(...validDownside) : NaN;
+    const validBestYear = validNums(baseRows.map((r) => r.bestYear?.value ?? null));
+    const maxBestYear = validBestYear.length > 0 ? Math.max(...validBestYear) : NaN;
+    const validWorstYear = validNums(baseRows.map((r) => r.worstYear?.value ?? null));
+    const maxWorstYear = validWorstYear.length > 0 ? Math.max(...validWorstYear) : NaN;
+    const validPosMonths = validNums(baseRows.map((r) => r.positiveMonthsPct));
+    const maxPositiveMonthsPct = validPosMonths.length > 0 ? Math.max(...validPosMonths) : NaN;
     const maxTotal = Math.max(...baseRows.map((r) => r.metrics.total_return));
-    const validErs = baseRows
-      .map((r) => r.expense_ratio_pct)
-      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const validErs = validNums(baseRows.map((r) => r.expense_ratio_pct));
     const minEr = validErs.length > 0 ? Math.min(...validErs) : NaN;
     return {
       maxCagr,
@@ -186,6 +252,11 @@ export function MetricsTable({
       maxSharpe,
       maxSortino,
       maxCalmar,
+      maxUpsideCapture,
+      minDownsideCapture,
+      maxBestYear,
+      maxWorstYear,
+      maxPositiveMonthsPct,
       maxTotal,
       minEr,
     };
@@ -196,12 +267,13 @@ export function MetricsTable({
       setSortAsc((prev) => !prev);
     } else {
       setSortKey(key);
-      // Lower volatility, expense ratio, ulcer index, and longest drawdown are better by default
+      // Lower volatility, expense ratio, ulcer index, longest drawdown, and downside capture are better by default
       setSortAsc(
         key === 'annualized_volatility' ||
           key === 'expense_ratio_pct' ||
           key === 'ulcer_index' ||
-          key === 'longest_drawdown_days'
+          key === 'longest_drawdown_days' ||
+          key === 'downside_capture'
       );
     }
   };
@@ -272,7 +344,7 @@ export function MetricsTable({
         ) : (
         <table
           aria-label="Performance vs. Benchmarks"
-          className={`w-full border-collapse text-left ${showAll ? 'min-w-[1380px]' : 'min-w-[1060px]'}`}
+          className={`w-full border-collapse text-left ${showAll ? 'min-w-[1820px]' : 'min-w-[1060px]'}`}
         >
           <thead>
             <tr className="border-b border-slate-800/80 bg-slate-950/60">
@@ -292,6 +364,11 @@ export function MetricsTable({
               {renderHeader('Calmar', 'calmar_ratio')}
               {showAll && renderHeader('UPI', 'ulcer_performance_index')}
               {hasBeta && renderHeader('Beta', 'beta')}
+              {showAll && hasCapture && renderHeader('Upside Capture', 'upside_capture')}
+              {showAll && hasCapture && renderHeader('Downside Capture', 'downside_capture')}
+              {showAll && renderHeader('Best Year', 'best_year')}
+              {showAll && renderHeader('Worst Year', 'worst_year')}
+              {showAll && renderHeader('% Pos. Months', 'positive_months_pct')}
               {renderHeader('Total Return', 'total_return')}
               {renderHeader('Final Value', 'final_value')}
               {renderHeader('Expense Ratio', 'expense_ratio_pct')}
@@ -324,6 +401,26 @@ export function MetricsTable({
               const isBestSharpe = Math.abs(m.sharpe_ratio - best.maxSharpe) < 1e-9;
               const isBestSortino = Math.abs(sortino - best.maxSortino) < 1e-9;
               const isBestCalmar = Math.abs(calmar - best.maxCalmar) < 1e-9;
+              const isBestUpside =
+                row.upsideCapture !== null &&
+                !Number.isNaN(best.maxUpsideCapture) &&
+                Math.abs(row.upsideCapture - best.maxUpsideCapture) < 1e-9;
+              const isBestDownside =
+                row.downsideCapture !== null &&
+                !Number.isNaN(best.minDownsideCapture) &&
+                Math.abs(row.downsideCapture - best.minDownsideCapture) < 1e-9;
+              const isBestYear =
+                row.bestYear !== null &&
+                !Number.isNaN(best.maxBestYear) &&
+                Math.abs(row.bestYear.value - best.maxBestYear) < 1e-9;
+              const isBestWorstYear =
+                row.worstYear !== null &&
+                !Number.isNaN(best.maxWorstYear) &&
+                Math.abs(row.worstYear.value - best.maxWorstYear) < 1e-9;
+              const isBestPosMonths =
+                row.positiveMonthsPct !== null &&
+                !Number.isNaN(best.maxPositiveMonthsPct) &&
+                Math.abs(row.positiveMonthsPct - best.maxPositiveMonthsPct) < 1e-9;
               const isBestTotal = Math.abs(m.total_return - best.maxTotal) < 1e-9;
               const isBestEr =
                 row.expense_ratio_pct !== null &&
@@ -548,6 +645,100 @@ export function MetricsTable({
                     <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
                       {row.beta !== null ? (
                         <span className="text-slate-300">{formatRatio(row.beta)}</span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  )}
+
+                  {showAll && hasCapture && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      {row.upsideCapture !== null ? (
+                        <span
+                          className={
+                            isBestUpside ? 'font-semibold text-emerald-400' : 'text-slate-300'
+                          }
+                        >
+                          {formatPct(row.upsideCapture, 1)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  )}
+
+                  {showAll && hasCapture && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      {row.downsideCapture !== null ? (
+                        <span
+                          className={
+                            isBestDownside ? 'font-semibold text-emerald-400' : 'text-slate-300'
+                          }
+                        >
+                          {formatPct(row.downsideCapture, 1)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  )}
+
+                  {showAll && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      {row.bestYear !== null ? (
+                        <>
+                          <div
+                            className={
+                              isBestYear
+                                ? 'font-semibold text-emerald-400'
+                                : row.bestYear.value >= 0
+                                  ? 'text-slate-200'
+                                  : 'text-rose-400'
+                            }
+                          >
+                            {formatPct(row.bestYear.value, 1, true)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">{row.bestYear.label}</div>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  )}
+
+                  {showAll && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      {row.worstYear !== null ? (
+                        <>
+                          <div
+                            className={
+                              isBestWorstYear
+                                ? 'font-semibold text-emerald-400'
+                                : row.worstYear.value >= 0
+                                  ? 'text-slate-200'
+                                  : 'text-rose-400'
+                            }
+                          >
+                            {formatPct(row.worstYear.value, 1, true)}
+                          </div>
+                          <div className="text-[10px] text-slate-500">{row.worstYear.label}</div>
+                        </>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  )}
+
+                  {showAll && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      {row.positiveMonthsPct !== null ? (
+                        <span
+                          className={
+                            isBestPosMonths ? 'font-semibold text-emerald-400' : 'text-slate-300'
+                          }
+                        >
+                          {formatPct(row.positiveMonthsPct, 1)}
+                        </span>
                       ) : (
                         <span className="text-slate-500">—</span>
                       )}
