@@ -1,5 +1,5 @@
 import { AlertCircle, BarChart3, ChevronDown, TrendingUp } from 'lucide-react';
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBacktestWorkspace } from '../context/BacktestWorkspaceContext';
 import { pathForBacktestTab } from '../lib/chartUrlState';
 import {
@@ -86,26 +86,37 @@ export function BacktestWorkspace() {
   const [inflationMode, setInflationMode] = useState<InflationMode>('nominal');
   const [cpiData, setCpiData] = useState<CpiApiResponse | null>(null);
   const [cpiStatus, setCpiStatus] = useState<CpiLoadStatus>('idle');
+  const cpiFetchInFlightRef = useRef(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    if (inflationMode !== 'real' || cpiStatus === 'ready' || cpiStatus === 'loading') {
-      return;
-    }
-    let cancelled = false;
-    setCpiStatus('loading');
-    void fetchCpiSeries().then((res) => {
-      if (cancelled) return;
-      if (res.points.length > 0) {
-        setCpiData(res);
-        setCpiStatus('ready');
-      } else {
-        setCpiStatus('unavailable');
-      }
-    });
+    mountedRef.current = true;
     return () => {
-      cancelled = true;
+      mountedRef.current = false;
     };
-  }, [inflationMode, cpiStatus]);
+  }, []);
+
+  const handleChangeInflationMode = useCallback(
+    (nextMode: InflationMode) => {
+      setInflationMode(nextMode);
+      if (nextMode !== 'real' || cpiStatus === 'ready' || cpiFetchInFlightRef.current) {
+        return;
+      }
+      cpiFetchInFlightRef.current = true;
+      setCpiStatus('loading');
+      void fetchCpiSeries().then((res) => {
+        cpiFetchInFlightRef.current = false;
+        if (!mountedRef.current) return;
+        if (res.points.length > 0) {
+          setCpiData(res);
+          setCpiStatus('ready');
+        } else {
+          setCpiStatus('unavailable');
+        }
+      });
+    },
+    [cpiStatus]
+  );
 
   const isMoneyWeightedActive =
     dcaChartMode === 'dollar' &&
@@ -364,7 +375,7 @@ export function BacktestWorkspace() {
                     dcaMode={dcaChartMode}
                     onChangeDcaMode={actions.setDcaChartMode}
                     inflationMode={inflationMode}
-                    onChangeInflationMode={setInflationMode}
+                    onChangeInflationMode={handleChangeInflationMode}
                     cpiStatus={cpiStatus}
                     cpiLastDate={cpiData?.last_date}
                     cumulativeInflationPct={cumulativeInflationPct}

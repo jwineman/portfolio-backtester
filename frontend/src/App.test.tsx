@@ -9,6 +9,7 @@ import {
   parseChartUrlState,
 } from './lib/chartUrlState';
 import { backtestKey, PORTFOLIOS_STORAGE_KEY, type Backtest } from './lib/portfolioStore';
+import { clearCpiSeriesCacheForTests } from './lib/view/inflation';
 import {
   computePortfolioLeafAllocations,
   STRATEGIES_STORAGE_KEY,
@@ -2366,5 +2367,71 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
       );
     });
     expect(window.localStorage.getItem(PORTFOLIOS_STORAGE_KEY)).toBeNull();
+  });
+
+  it('resolves Real (CPI) from loading to ready without self-cancelling and retries cleanly after unavailable', async () => {
+    clearCpiSeriesCacheForTests();
+    const user = userEvent.setup();
+    let callCount = 0;
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/api/cpi')) {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Response(
+            JSON.stringify({ series_id: 'CPIAUCSL', points: [], source: 'unavailable' }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            series_id: 'CPIAUCSL',
+            points: [
+              ['2024-01-01', 300],
+              ['2024-01-05', 330],
+            ],
+            last_date: '2024-01-05',
+            source: 'cache',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    try {
+      render(<App />);
+
+      const inflationGroup = await screen.findByRole('group', { name: /inflation adjustment/i });
+      const realBtn = within(inflationGroup).getByRole('button', { name: 'Real (CPI)' });
+      const nominalBtn = within(inflationGroup).getByRole('button', { name: 'Nominal' });
+
+      // First click hits unavailable response and resolves cleanly (not stuck loading)
+      await user.click(realBtn);
+      await waitFor(() => {
+        expect(realBtn).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByText(/CPI unavailable/i)).toBeInTheDocument();
+        expect(realBtn.querySelector('.animate-spin')).toBeNull();
+      });
+      expect(callCount).toBe(1);
+
+      // Clicking Real (CPI) again retries and resolves to ready with real subtitle metadata
+      await user.click(realBtn);
+      await waitFor(() => {
+        expect(screen.getByText(/Real 2024-01-02 USD/i)).toBeInTheDocument();
+        expect(realBtn.querySelector('.animate-spin')).toBeNull();
+      });
+      expect(callCount).toBe(2);
+
+      // Switching Nominal -> Real reuses the loaded series without refetching
+      await user.click(nominalBtn);
+      expect(screen.queryByText(/Real 2024-01-02 USD/i)).not.toBeInTheDocument();
+      await user.click(realBtn);
+      expect(screen.getByText(/Real 2024-01-02 USD/i)).toBeInTheDocument();
+      expect(callCount).toBe(2);
+    } finally {
+      fetchSpy.mockRestore();
+      clearCpiSeriesCacheForTests();
+    }
   });
 });
