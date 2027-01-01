@@ -52,6 +52,12 @@ export interface AssetAttributionResult {
   sampleDays: number;
   totalWeightedCagr: number | null;
   portfolioVolatility: number | null;
+  /** `(Σ w_i * σ_i) / σ_portfolio` from the aligned daily sample covariance matrix; `null` if `< 2` holdings or zero portfolio vol. */
+  diversificationRatio: number | null;
+  /** Pairwise Pearson correlation matrix aligned with `rows` from the same daily return sample covariance matrix. */
+  correlations: (number | null)[][];
+  /** Mean pairwise correlation across unique off-diagonal pairs (`i < j`). */
+  avgPairwiseCorrelation: number | null;
   totalReturnContributionPct: number | null;
   totalRiskContributionPct: number | null;
   hasFullCoverage: boolean;
@@ -212,6 +218,77 @@ export function computeEulerRiskContributions(
   };
 }
 
+/**
+ * Computes Diversification Ratio `(Σ w_i * σ_i) / σ_portfolio` from a sample covariance matrix
+ * and its corresponding annualized portfolio volatility. Returns `null` if `< 2` holdings or zero
+ * portfolio volatility.
+ */
+export function computeDiversificationRatio(
+  weights: readonly number[],
+  covMatrix: readonly (readonly number[])[],
+  portfolioVolatility: number
+): number | null {
+  const m = weights.length;
+  if (m < 2 || covMatrix.length !== m) return null;
+  if (!Number.isFinite(portfolioVolatility) || portfolioVolatility <= 0) return null;
+
+  let weightedVolSum = 0;
+  for (let i = 0; i < m; i++) {
+    const variance = covMatrix[i]?.[i] ?? 0;
+    if (!Number.isFinite(variance) || variance < 0) return null;
+    weightedVolSum += weights[i] * Math.sqrt(variance * 252);
+  }
+
+  const ratio = weightedVolSum / portfolioVolatility;
+  return Number.isFinite(ratio) ? ratio : null;
+}
+
+/**
+ * Derives the pairwise Pearson correlation matrix and mean unique off-diagonal correlation
+ * (`i < j`) directly from a sample covariance matrix.
+ */
+export function computeCorrelationMatrixFromCovariance(
+  covMatrix: readonly (readonly number[])[]
+): {
+  correlations: (number | null)[][];
+  avgPairwiseCorrelation: number | null;
+} {
+  const m = covMatrix.length;
+  const correlations = Array.from({ length: m }, () => new Array<number | null>(m).fill(null));
+  if (m === 0) {
+    return { correlations, avgPairwiseCorrelation: null };
+  }
+
+  let pairSum = 0;
+  let pairCount = 0;
+
+  for (let i = 0; i < m; i++) {
+    const varI = covMatrix[i]?.[i] ?? 0;
+    const validI = Number.isFinite(varI) && varI > 1e-18;
+    if (validI) {
+      correlations[i][i] = 1.0;
+    }
+    for (let j = i + 1; j < m; j++) {
+      const varJ = covMatrix[j]?.[j] ?? 0;
+      if (!validI || !Number.isFinite(varJ) || varJ <= 1e-18) continue;
+      const denom = Math.sqrt(varI * varJ);
+      if (!Number.isFinite(denom) || denom <= 1e-18) continue;
+      const raw = (covMatrix[i]?.[j] ?? 0) / denom;
+      if (!Number.isFinite(raw)) continue;
+      const corr = Math.max(-1, Math.min(1, raw));
+      correlations[i][j] = corr;
+      correlations[j][i] = corr;
+      pairSum += corr;
+      pairCount += 1;
+    }
+  }
+
+  return {
+    correlations,
+    avgPairwiseCorrelation: pairCount > 0 ? pairSum / pairCount : null,
+  };
+}
+
 function toFilteredPriceMap(
   points: readonly AssetPricePoint[] | undefined,
   startDate: string,
@@ -250,6 +327,9 @@ export function computeAssetAttribution({
       sampleDays: 0,
       totalWeightedCagr: null,
       portfolioVolatility: null,
+      diversificationRatio: null,
+      correlations: [],
+      avgPairwiseCorrelation: null,
       totalReturnContributionPct: null,
       totalRiskContributionPct: null,
       hasFullCoverage: false,
@@ -290,6 +370,9 @@ export function computeAssetAttribution({
       sampleDays: 0,
       totalWeightedCagr: null,
       portfolioVolatility: null,
+      diversificationRatio: null,
+      correlations: [],
+      avgPairwiseCorrelation: null,
       totalReturnContributionPct: null,
       totalRiskContributionPct: null,
       hasFullCoverage: false,
@@ -402,6 +485,9 @@ export function computeAssetAttribution({
       sampleDays: hasCommonWindow ? Math.max(0, commonDates.length - 1) : 0,
       totalWeightedCagr: null,
       portfolioVolatility: null,
+      diversificationRatio: null,
+      correlations: [],
+      avgPairwiseCorrelation: null,
       totalReturnContributionPct: null,
       totalRiskContributionPct: null,
       hasFullCoverage: false,
@@ -418,6 +504,9 @@ export function computeAssetAttribution({
   );
   let volContribution: (number | null)[] = new Array<null>(metricAvailable.length).fill(null);
   let portfolioVolatility: number | null = null;
+  let diversificationRatio: number | null = null;
+  let correlations: (number | null)[][] = [];
+  let avgPairwiseCorrelation: number | null = null;
 
   if (fullCovarianceReady) {
     const returnMatrix = metricAvailable.map((item) => {
@@ -437,6 +526,16 @@ export function computeAssetAttribution({
     marginalVolContribution = euler.marginalVolContribution;
     volContribution = euler.volContribution;
     portfolioVolatility = euler.portfolioVolatility;
+    diversificationRatio = computeDiversificationRatio(
+      weights,
+      covMatrix,
+      euler.portfolioVolatility
+    );
+    if (metricAvailable.length >= 2) {
+      const corrMatrix = computeCorrelationMatrixFromCovariance(covMatrix);
+      correlations = corrMatrix.correlations;
+      avgPairwiseCorrelation = corrMatrix.avgPairwiseCorrelation;
+    }
   }
 
   const totalWeightedCagr =
@@ -494,6 +593,9 @@ export function computeAssetAttribution({
     sampleDays,
     totalWeightedCagr,
     portfolioVolatility,
+    diversificationRatio,
+    correlations,
+    avgPairwiseCorrelation,
     totalReturnContributionPct,
     totalRiskContributionPct,
     hasFullCoverage,
