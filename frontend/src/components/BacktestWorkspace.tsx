@@ -24,6 +24,7 @@ import { EquityChart } from './EquityChart';
 import { ExportBacktestMenu } from './ExportBacktestMenu';
 import { FactorRegressionCard } from './FactorRegressionCard';
 import { MetricsTable } from './MetricsTable';
+import { MonteCarloCard } from './MonteCarloCard';
 import { PortfolioBuilder } from './PortfolioBuilder';
 import { RebalanceHistory } from './RebalanceHistory';
 import { RebalanceSensitivityCard } from './RebalanceSensitivityCard';
@@ -523,6 +524,12 @@ export function BacktestWorkspace() {
                       selectedKey={effectiveSelectedStrategy?.key ?? ''}
                       riskFreeRate={config.riskFreeRate}
                       priceFeedOverrides={priceFeedOverrides}
+                    />
+                    <MonteCarloCard
+                      className="mt-3"
+                      data={effectiveChartView ?? effectiveView ?? commonView}
+                      hidden={hiddenSeries}
+                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
                     />
                     <BacktestWindowStrip
                       startDate={commonView.start_date}
