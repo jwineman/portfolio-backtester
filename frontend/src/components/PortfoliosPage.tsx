@@ -172,10 +172,8 @@ export function PortfoliosPage({
       return `${sym}::${stratSig}`;
     })
     .filter(Boolean);
-  const resolveSubPortfolio = (row: PortfolioFormRow): Portfolio | undefined => {
-    const saved = row.portfolioKey ? portfoliosByKey.get(row.portfolioKey) : undefined;
-    return saved ?? row.embeddedPortfolio;
-  };
+  const resolveSubPortfolio = (row: PortfolioFormRow): Portfolio | undefined =>
+    row.portfolioKey ? portfoliosByKey.get(row.portfolioKey) : undefined;
 
   const hasEmptyTarget = rows.some((r) =>
     r.kind === 'portfolio' ? !resolveSubPortfolio(r) : r.ticker.trim().length === 0
@@ -193,9 +191,7 @@ export function PortfoliosPage({
       const w = parseFloat(row.weight);
       if (!Number.isFinite(w) || w <= 0) continue;
       if (row.kind === 'portfolio') {
-        const child =
-          (row.portfolioKey ? portfoliosByKey.get(row.portfolioKey) : undefined) ??
-          row.embeddedPortfolio;
+        const child = row.portfolioKey ? portfoliosByKey.get(row.portfolioKey) : undefined;
         if (child) {
           slices.push({ kind: 'portfolio', portfolio: child, weight: w });
         }
@@ -673,24 +669,11 @@ export function PortfoliosPage({
                       {isSub ? (
                         <select
                           value={row.portfolioKey ?? ''}
-                          onChange={(e) =>
-                            updateRow(row.id, {
-                              portfolioKey: e.target.value,
-                              embeddedPortfolio: undefined,
-                            })
-                          }
+                          onChange={(e) => updateRow(row.id, { portfolioKey: e.target.value })}
                           aria-label={`Sub-portfolio ${idx + 1}`}
                           className="w-full rounded-xl border border-sky-500/50 bg-slate-950/90 py-2 pr-3 pl-8 font-mono text-sm font-medium text-sky-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
                         >
                           <option value="">Select saved portfolio…</option>
-                          {row.embeddedPortfolio &&
-                            !availableSubPortfolios.some(
-                              (p) => portfolioKey(p) === portfolioKey(row.embeddedPortfolio!)
-                            ) && (
-                              <option value={row.portfolioKey ?? portfolioKey(row.embeddedPortfolio)}>
-                                {row.embeddedPortfolio.name} (preset slice)
-                              </option>
-                            )}
                           {availableSubPortfolios.map((p) => {
                             const key = portfolioKey(p);
                             return (
@@ -754,25 +737,6 @@ export function PortfoliosPage({
                       </button>
                     </DisabledTooltip>
                   </div>
-
-                  {isSub && row.embeddedPortfolio && !portfoliosByKey.has(row.portfolioKey ?? '') && (
-                    <div className="flex flex-wrap items-center gap-1.5 pl-3">
-                      <span className="font-mono text-[10px] text-slate-400">
-                        {computePortfolioLeafAllocations(row.embeddedPortfolio)
-                          .map((a) => `${formatWeightPct(a.weight)} ${formatTickerDisplay(a.ticker)}`)
-                          .join(' · ')}
-                      </span>
-                      {(row.embeddedPortfolio.strategies ?? []).map((strat) => (
-                        <span
-                          key={strategyKey(strat)}
-                          title={`Built-in slice strategy: ${formatStrategySummary(strat)}`}
-                          className="inline-flex items-center rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 font-mono text-[10px] text-violet-200"
-                        >
-                          {strat.name}
-                        </span>
-                      ))}
-                    </div>
-                  )}
 
                   {!isSub &&
                     (strategies.length > 0 ||

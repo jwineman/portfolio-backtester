@@ -109,10 +109,7 @@ export function formatPresetAllocationSummary(portfolio: Portfolio): string {
 }
 
 /**
- * Converts a `ModelPortfolioPreset` into a `PortfolioFormState` in `create` mode, matching
- * `PortfoliosPage`'s `loadForEdit` mapping and preserving nested sub-portfolios and strategies.
- * Any nested sub-portfolio not yet present in `existingPortfolios` is kept as
- * `embeddedPortfolio` on its row so saving does not silently mutate the saved list beforehand.
+ * Converts a `ModelPortfolioPreset` into a `PortfolioFormState` in `create` mode.
  */
 export function modelPresetToFormState(
   preset: ModelPortfolioPreset,
@@ -143,7 +140,6 @@ export function modelPresetToFormState(
         kind: 'portfolio',
         ticker: '',
         portfolioKey: childKey,
-        ...(savedMatch ? {} : { embeddedPortfolio: slice.portfolio }),
         weight,
       };
     }
