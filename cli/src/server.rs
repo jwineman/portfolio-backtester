@@ -15,6 +15,7 @@ use backtester_core::catalog::AssetCatalog;
 use backtester_core::error::{BacktestError, MarketDataError, ParseError};
 use backtester_core::market_data::{FreshnessPolicy, MarketData};
 use backtester_core::models::{BacktestRequest, ErrorResponse};
+use backtester_web::cpi;
 use backtester_web::http::{HttpClient, HttpRequest, HttpResponse};
 use backtester_web::og_chart;
 use backtester_web::providers::{CompositePriceApi, SearchProvider};
@@ -199,6 +200,19 @@ async fn handle_health() -> Response {
     )
 }
 
+async fn handle_cpi(State(state): State<Arc<ServerState>>) -> Result<Response, ApiError> {
+    let now = now_unix_secs();
+    let result = cpi::load_cpi(&state.http, state.store.as_ref(), now).await;
+    let body = serde_json::to_string(&result.response)
+        .map_err(|e| ApiError::internal(format!("Failed to serialize CPI response: {e}")))?;
+    let cache_control = if result.cacheable {
+        "public, max-age=86400"
+    } else {
+        "no-store"
+    };
+    Ok(json_response(StatusCode::OK, body, cache_control))
+}
+
 async fn handle_search(
     State(state): State<Arc<ServerState>>,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
@@ -295,6 +309,7 @@ async fn handle_og_chart(
 pub fn build_router(state: Arc<ServerState>) -> Router {
     Router::new()
         .route("/api/health", get(handle_health))
+        .route("/api/cpi", get(handle_cpi))
         .route("/api/search", get(handle_search))
         .route(
             "/api/backtest",
@@ -316,7 +331,7 @@ pub async fn run_server(addr: SocketAddr, state: Arc<ServerState>) -> Result<(),
     println!("Portfolio Backtester API listening on http://{addr}");
     println!("Cache directory: {}", state.store.root().display());
     println!(
-        "Endpoints: GET /api/health, GET /api/search?q=..., POST /api/backtest, GET /api/og-chart.png"
+        "Endpoints: GET /api/health, GET /api/cpi, GET /api/search?q=..., POST /api/backtest, GET /api/og-chart.png"
     );
 
     let router = build_router(state);
@@ -496,6 +511,98 @@ mod tests {
                 .abs()
                 < 1e-6
         );
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn axum_router_serves_cpi_from_cache_and_falls_back_when_offline() {
+        let nonce = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "backtester-axum-cpi-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let store = Arc::new(FileDataStore::new(&dir));
+        let offline_state = Arc::new(ServerState {
+            store: Arc::clone(&store),
+            http: ServerHttp::StubSearch(String::new()),
+        });
+        let router = build_router(offline_state);
+
+        // Cold store + offline upstream -> 200 unavailable, no-store (never fails hard)
+        let cold = router
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/api/cpi")
+                    .body(Body::empty())
+                    .expect("cpi req"),
+            )
+            .await
+            .expect("cpi resp");
+        assert_eq!(cold.status(), StatusCode::OK);
+        assert_eq!(
+            cold.headers()
+                .get(CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        let cold_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(cold.into_body(), usize::MAX).await.expect("body"))
+                .expect("json");
+        assert_eq!(cold_json["source"], "unavailable");
+        assert_eq!(cold_json["points"].as_array().map(Vec::len), Some(0));
+
+        // Seed fresh cached CPI -> 200 cache hit, public cacheable
+        let cpi_bars = vec![
+            DailyBar {
+                date: "2024-01-01".to_string(),
+                close: 309.685,
+                adj_close: 309.685,
+            },
+            DailyBar {
+                date: "2024-02-01".to_string(),
+                close: 311.054,
+                adj_close: 311.054,
+            },
+        ];
+        store
+            .save_ticker(
+                &PriceSeries::new(
+                    cpi::CPI_STORE_SYMBOL,
+                    None,
+                    Some("INDEX".into()),
+                    cpi_bars,
+                    0,
+                ),
+                now_unix_secs(),
+            )
+            .await
+            .expect("seed CPI");
+
+        let warm = router
+            .oneshot(
+                Request::builder()
+                    .uri("/api/cpi")
+                    .body(Body::empty())
+                    .expect("warm cpi req"),
+            )
+            .await
+            .expect("warm cpi resp");
+        assert_eq!(warm.status(), StatusCode::OK);
+        assert_eq!(
+            warm.headers()
+                .get(CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("public, max-age=86400")
+        );
+        let warm_json: serde_json::Value =
+            serde_json::from_slice(&to_bytes(warm.into_body(), usize::MAX).await.expect("body"))
+                .expect("json");
+        assert_eq!(warm_json["source"], "cache");
+        assert_eq!(warm_json["series_id"], "CPIAUCSL");
+        assert_eq!(warm_json["points"].as_array().map(Vec::len), Some(2));
+        assert_eq!(warm_json["last_date"], "2024-02-01");
 
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }

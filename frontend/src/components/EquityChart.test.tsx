@@ -537,3 +537,78 @@ describe('EquityChart screenshot camera button', () => {
     expect(screen.getByText('(+20.0%)')).toHaveClass('text-emerald-400');
   });
 });
+
+describe('EquityChart inflation adjustment toggle', () => {
+  it('renders Nominal and Real (CPI) toggle buttons and displays real CPI subtitle metadata', async () => {
+    const user = userEvent.setup();
+    const onChangeInflationMode = vi.fn();
+
+    const { rerender } = render(
+      <EquityChart
+        data={makeView()}
+        hidden={{}}
+        onToggleSeries={vi.fn()}
+        scale="linear"
+        onChangeScale={vi.fn()}
+        showRebalances
+        onToggleRebalances={vi.fn()}
+        inflationMode="nominal"
+        onChangeInflationMode={onChangeInflationMode}
+        cpiStatus="idle"
+      />
+    );
+
+    const group = screen.getByRole('group', { name: /inflation adjustment/i });
+    const nominalBtn = within(group).getByRole('button', { name: 'Nominal' });
+    const realBtn = within(group).getByRole('button', { name: 'Real (CPI)' });
+    expect(nominalBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(realBtn).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(realBtn);
+    expect(onChangeInflationMode).toHaveBeenCalledWith('real');
+
+    rerender(
+      <EquityChart
+        data={makeView()}
+        hidden={{}}
+        onToggleSeries={vi.fn()}
+        scale="linear"
+        onChangeScale={vi.fn()}
+        showRebalances
+        onToggleRebalances={vi.fn()}
+        inflationMode="real"
+        onChangeInflationMode={onChangeInflationMode}
+        cpiStatus="ready"
+        cpiLastDate="2024-01-01"
+        cumulativeInflationPct={0.123}
+      />
+    );
+
+    expect(within(group).getByRole('button', { name: 'Real (CPI)' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByText(/Real 2024-01-02 USD/i)).toBeInTheDocument();
+    expect(screen.getByText(/\+12\.3% CPI/i)).toBeInTheDocument();
+  });
+
+  it('surfaces CPI unavailable tooltip cleanly when fallback occurs', () => {
+    render(
+      <EquityChart
+        data={makeView()}
+        hidden={{}}
+        onToggleSeries={vi.fn()}
+        scale="linear"
+        onChangeScale={vi.fn()}
+        showRebalances
+        onToggleRebalances={vi.fn()}
+        inflationMode="real"
+        onChangeInflationMode={vi.fn()}
+        cpiStatus="unavailable"
+      />
+    );
+
+    expect(screen.getByRole('tooltip')).toHaveTextContent(/CPI unavailable/i);
+    expect(screen.queryByText(/Real 2024-01-02 USD/i)).not.toBeInTheDocument();
+  });
+});

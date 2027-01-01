@@ -1,7 +1,16 @@
 import { AlertCircle, BarChart3, ChevronDown, TrendingUp } from 'lucide-react';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import { useBacktestWorkspace } from '../context/BacktestWorkspaceContext';
 import { pathForBacktestTab } from '../lib/chartUrlState';
+import {
+  buildDailyCpiInterpolator,
+  computeCumulativeInflation,
+  deflateCommonBacktestView,
+  fetchCpiSeries,
+  type CpiApiResponse,
+  type CpiLoadStatus,
+  type InflationMode,
+} from '../lib/view/inflation';
 import { AppLink } from './AppLink';
 import { AnnualReturnsChart } from './AnnualReturnsChart';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
@@ -73,6 +82,80 @@ export function BacktestWorkspace() {
     refBenchmark,
     refBenchLabel,
   } = state;
+
+  const [inflationMode, setInflationMode] = useState<InflationMode>('nominal');
+  const [cpiData, setCpiData] = useState<CpiApiResponse | null>(null);
+  const [cpiStatus, setCpiStatus] = useState<CpiLoadStatus>('idle');
+
+  useEffect(() => {
+    if (inflationMode !== 'real' || cpiStatus === 'ready' || cpiStatus === 'loading') {
+      return;
+    }
+    let cancelled = false;
+    setCpiStatus('loading');
+    void fetchCpiSeries().then((res) => {
+      if (cancelled) return;
+      if (res.points.length > 0) {
+        setCpiData(res);
+        setCpiStatus('ready');
+      } else {
+        setCpiStatus('unavailable');
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [inflationMode, cpiStatus]);
+
+  const isMoneyWeightedActive =
+    dcaChartMode === 'dollar' &&
+    Boolean(selectedSnapshot?.dca_summary?.money_weighted_metrics || activeDcaSummary);
+
+  const effectiveView = useMemo(
+    () =>
+      inflationMode === 'real' && cpiData && cpiData.points.length > 0 && commonView
+        ? deflateCommonBacktestView(commonView, cpiData.points, {
+            isMoneyWeighted: isMoneyWeightedActive,
+          })
+        : commonView,
+    [inflationMode, cpiData, commonView, isMoneyWeightedActive]
+  );
+
+  const effectiveChartView = useMemo(() => {
+    if (!effectiveView) return chartView;
+    if (!chartView) return effectiveView;
+    if (effectiveView === commonView) return chartView;
+    return {
+      ...effectiveView,
+      ...(chartView.activeRebalanceDates
+        ? { activeRebalanceDates: chartView.activeRebalanceDates }
+        : {}),
+      ...(chartView.activeRebalanceCount !== undefined
+        ? { activeRebalanceCount: chartView.activeRebalanceCount }
+        : {}),
+    };
+  }, [effectiveView, chartView, commonView]);
+
+  const effectiveSelectedStrategy = useMemo(() => {
+    if (!selectedStrategy || !effectiveView || effectiveView === commonView) return selectedStrategy;
+    const entry = effectiveView.entries.find((e) => e.ticker === selectedStrategy.key);
+    return entry ? { ...selectedStrategy, metrics: entry.metrics } : selectedStrategy;
+  }, [selectedStrategy, effectiveView, commonView]);
+
+  const effectiveRefBenchmark = useMemo(() => {
+    if (!refBenchmark || !effectiveView || effectiveView === commonView) return refBenchmark;
+    const entry = effectiveView.entries.find(
+      (e) => e.kind === 'benchmark' && e.ticker === refBenchmark.ticker
+    );
+    return entry ? { ...refBenchmark, metrics: entry.metrics } : refBenchmark;
+  }, [refBenchmark, effectiveView, commonView]);
+
+  const cumulativeInflationPct = useMemo(() => {
+    if (inflationMode !== 'real' || !cpiData || !effectiveView) return null;
+    const interp = buildDailyCpiInterpolator(cpiData.points);
+    if (!interp) return null;
+    return computeCumulativeInflation(interp, effectiveView.start_date, effectiveView.end_date);
+  }, [inflationMode, cpiData, effectiveView]);
 
   return (
     <>
@@ -246,11 +329,11 @@ export function BacktestWorkspace() {
                 </div>
               </div>
 
-              {selectedStrategy && (
+              {effectiveSelectedStrategy && (
                 <div className="mb-5 border-b border-slate-800/80 pb-5">
                   <StrategyKpiStrip
-                    strategy={selectedStrategy}
-                    referenceBenchmark={refBenchmark}
+                    strategy={effectiveSelectedStrategy}
+                    referenceBenchmark={effectiveRefBenchmark}
                     referenceLabel={refBenchLabel}
                     isMoneyWeighted={
                       dcaChartMode === 'dollar' &&
@@ -268,18 +351,23 @@ export function BacktestWorkspace() {
                 >
                   <EquityChart
                     className=""
-                    data={chartView ?? commonView}
+                    data={effectiveChartView ?? effectiveView ?? commonView}
                     hidden={hiddenSeries}
                     onToggleSeries={actions.handleToggleChartSeries}
                     scale={scale}
                     onChangeScale={actions.setScale}
                     showRebalances={showRebalances}
                     onToggleRebalances={actions.handleToggleRebalances}
-                    activePortfolioKey={selectedStrategy?.key ?? activeBacktestKey ?? ''}
+                    activePortfolioKey={effectiveSelectedStrategy?.key ?? activeBacktestKey ?? ''}
                     onRemoveBacktest={actions.handleRemoveBacktest}
-                    dcaSummary={activeDcaSummary}
+                    dcaSummary={effectiveView?.dca_summary ?? activeDcaSummary}
                     dcaMode={dcaChartMode}
                     onChangeDcaMode={actions.setDcaChartMode}
+                    inflationMode={inflationMode}
+                    onChangeInflationMode={setInflationMode}
+                    cpiStatus={cpiStatus}
+                    cpiLastDate={cpiData?.last_date}
+                    cumulativeInflationPct={cumulativeInflationPct}
                     dateRange={chartDateRange}
                     availableDateBounds={availableDateBounds}
                     onChangeDateRange={actions.setChartDateRange}
@@ -333,16 +421,20 @@ export function BacktestWorkspace() {
                         showWeights={selectedExposureFlags.hasRiskParity}
                       />
                     )}
-                    <DrawdownChart className="mt-3" data={commonView} hidden={hiddenSeries} />
+                    <DrawdownChart
+                      className="mt-3"
+                      data={effectiveView ?? commonView}
+                      hidden={hiddenSeries}
+                    />
                     <DrawdownEpisodesCard
                       className="mt-3"
-                      data={chartView ?? commonView}
+                      data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
-                      selectedKey={selectedStrategy?.key ?? ''}
+                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
                     />
                     <AnnualReturnsChart
                       className="mt-3"
-                      data={chartView ?? commonView}
+                      data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
                     />
                     <ReturnsAnalysisCard
@@ -353,7 +445,7 @@ export function BacktestWorkspace() {
                     />
                     <CorrelationMatrixCard
                       className="mt-3"
-                      data={chartView ?? commonView}
+                      data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
                     />
                     <RollingMetricsCard
@@ -377,12 +469,15 @@ export function BacktestWorkspace() {
                 <div role="tabpanel" id="backtest-panel-data" aria-labelledby="backtest-tab-data">
                   <MetricsTable
                     className="-mx-5 -mb-5 overflow-hidden"
-                    data={commonView}
+                    data={effectiveView ?? commonView}
                     hidden={hiddenSeries}
-                    selectedKey={selectedStrategy?.key ?? ''}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
                     onSelect={actions.handleSelectStrategyKey}
-                    benchmarkTicker={refBenchmark?.ticker ?? null}
-                    isMoneyWeighted={dcaChartMode === 'dollar' && Boolean(activeDcaSummary)}
+                    benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                    isMoneyWeighted={
+                      dcaChartMode === 'dollar' &&
+                      Boolean(effectiveView?.dca_summary ?? activeDcaSummary)
+                    }
                   />
                 </div>
               )}
