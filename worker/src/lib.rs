@@ -40,7 +40,15 @@ use worker::{
 const KV_BINDING: &str = "MARKET_CACHE";
 const ASSETS_BINDING: &str = "ASSETS";
 const MAX_BODY_BYTES: usize = 64 * 1024; // 64 KiB
-const SPA_ROUTES: &[&str] = &["/", "/backtest", "/backtest/chart", "/backtest/data"];
+const SPA_ROUTES: &[&str] = &[
+    "/",
+    "/backtest",
+    "/backtest/chart",
+    "/backtest/data",
+    "/portfolios",
+    "/strategies",
+    "/price-feeds",
+];
 const HTML_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
 
 thread_local! {
