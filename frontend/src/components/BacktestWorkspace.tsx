@@ -9,6 +9,7 @@ import { CorrelationMatrixCard } from './CorrelationMatrixCard';
 import { DrawdownChart } from './DrawdownChart';
 import { DrawdownEpisodesCard } from './DrawdownEpisodesCard';
 import { EquityChart } from './EquityChart';
+import { ExportBacktestMenu } from './ExportBacktestMenu';
 import { MetricsTable } from './MetricsTable';
 import { PortfolioBuilder } from './PortfolioBuilder';
 import { RebalanceHistory } from './RebalanceHistory';
@@ -36,6 +37,7 @@ export function BacktestWorkspace() {
     pickerPortfolios,
     strategies,
     backtestKeys,
+    priceFeedOverrides,
     loading,
     loadingBacktest,
     error,
@@ -231,7 +233,16 @@ export function BacktestWorkspace() {
                   </AppLink>
                 </div>
 
-                <div className="hidden md:block" aria-hidden="true" />
+                <div className="flex w-full items-center justify-center md:justify-end">
+                  <ExportBacktestMenu
+                    data={commonView}
+                    hidden={hiddenSeries}
+                    benchmarkTicker={refBenchmark?.ticker ?? null}
+                    isMoneyWeighted={dcaChartMode === 'dollar' && Boolean(activeDcaSummary)}
+                    rebalancePortfolio={selectedRebalancePortfolio}
+                    priceFeedOverrides={priceFeedOverrides}
+                  />
+                </div>
               </div>
 
               {selectedStrategy && (
