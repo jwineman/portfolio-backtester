@@ -1,5 +1,5 @@
 import { AlertCircle, Camera, Check, Download, Loader2 } from 'lucide-react';
-import { formatCurrency } from '../../utils';
+import { formatCurrency, formatPct } from '../../utils';
 import { useEquityChart } from './EquityChartContext';
 
 export function EquityChartToolbar() {
@@ -13,10 +13,23 @@ export function EquityChartToolbar() {
     hasDca,
     dcaMode,
     showDcaDollars,
+    inflationMode,
+    cpiStatus,
+    cpiLastDate,
+    cumulativeInflationPct,
     sourceRebalanceCount,
     sourceRebalanceDates,
     screenshotStatus,
   } = state;
+
+  const isRealActive = inflationMode === 'real' && cpiStatus === 'ready';
+  const cpiSubtitleSuffix = isRealActive
+    ? ` · Real ${data.start_date} USD${
+        cumulativeInflationPct !== null
+          ? ` (${formatPct(cumulativeInflationPct, 1, true)} CPI)`
+          : ''
+      }${cpiLastDate ? ` · CPI thru ${cpiLastDate.slice(0, 7)}` : ''}`
+    : '';
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -30,6 +43,7 @@ export function EquityChartToolbar() {
           {showDcaDollars
             ? 'Actual account dollar value including scheduled contributions/withdrawals'
             : 'Daily time-weighted total-return equity curve'}
+          {cpiSubtitleSuffix}
         </p>
       </div>
 
@@ -145,6 +159,66 @@ export function EquityChartToolbar() {
                 out external deposits and withdrawals to show pure per-dollar performance (Growth of{' '}
                 {formatCurrency(data.initial_capital, 0)}), so every trading day counts equally
                 regardless of account size.
+              </span>
+            </div>
+          </div>
+        )}
+        {actions.onChangeInflationMode && (
+          <div
+            role="group"
+            aria-label="Inflation adjustment"
+            className="inline-flex items-center rounded-lg border border-slate-700/80 bg-slate-950/70 p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              aria-pressed={inflationMode === 'nominal'}
+              onClick={() => actions.onChangeInflationMode?.('nominal')}
+              className={`rounded-md px-2.5 py-1 font-medium transition ${
+                inflationMode === 'nominal'
+                  ? 'bg-slate-800 text-slate-100'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Nominal
+            </button>
+            <div className="group relative inline-flex items-center">
+              <button
+                type="button"
+                aria-pressed={inflationMode === 'real'}
+                aria-describedby="real-cpi-tooltip"
+                onClick={() => actions.onChangeInflationMode?.('real')}
+                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 font-medium transition ${
+                  inflationMode === 'real'
+                    ? cpiStatus === 'unavailable'
+                      ? 'bg-amber-500/20 text-amber-300'
+                      : 'bg-sky-500/20 text-sky-300'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {cpiStatus === 'loading' && (
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                )}
+                Real (CPI)
+              </button>
+              <span
+                id="real-cpi-tooltip"
+                role="tooltip"
+                className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-xl border border-slate-700/90 bg-slate-950/95 p-2.5 text-left font-sans text-[11px] leading-relaxed font-normal text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+              >
+                {cpiStatus === 'unavailable' ? (
+                  <>
+                    <strong className="font-semibold text-amber-300">CPI unavailable:</strong>{' '}
+                    Could not load FRED <code className="font-mono">CPIAUCSL</code>. Showing nominal
+                    USD until CPI data is reachable.
+                  </>
+                ) : (
+                  <>
+                    <strong className="font-semibold text-sky-300">Real Dollars (CPI):</strong>{' '}
+                    Deflates curves, DCA cashflows, drawdowns, annual returns, and KPIs to
+                    start-date purchasing power using cached FRED US CPI (
+                    <code className="font-mono">CPIAUCSL</code>), interpolated daily.
+                  </>
+                )}
               </span>
             </div>
           </div>

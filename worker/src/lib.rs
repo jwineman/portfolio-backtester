@@ -25,6 +25,7 @@ use backtester_core::market_data::{
 };
 use backtester_core::models::{BacktestRequest, RiskFreeRate};
 use backtester_core::portfolio::Portfolio;
+use backtester_web::cpi;
 use backtester_web::og_chart;
 use backtester_web::providers::{CompositePriceApi, SearchProvider};
 use backtester_web::search::{encode_query_component, normalize_search_query};
@@ -114,14 +115,18 @@ fn private_cached_json_ok(cached: CachedJson) -> Result<Response> {
     Ok(with_security_headers(resp))
 }
 
-fn public_cached_json_ok(cached: CachedJson) -> Result<Response> {
+fn public_cached_json_ok_with_ttl(cached: CachedJson, max_age_secs: u64) -> Result<Response> {
     let mut resp = Response::ok(cached.body)?;
     let headers = resp.headers_mut();
     apply_base_security_headers(headers);
     let _ = headers.set("Content-Type", "application/json");
-    let _ = headers.set("Cache-Control", "public, max-age=3600");
+    let _ = headers.set("Cache-Control", &format!("public, max-age={max_age_secs}"));
     let _ = headers.set("X-Cache", cached.status.as_header_value());
     Ok(resp)
+}
+
+fn public_cached_json_ok(cached: CachedJson) -> Result<Response> {
+    public_cached_json_ok_with_ttl(cached, 3600)
 }
 
 fn is_json_content_type(header_val: Option<&str>) -> bool {
@@ -324,6 +329,27 @@ fn parse_search_query(req: &Request) -> std::result::Result<(String, String), Ap
     Ok((normalized, canonical_cache_url))
 }
 
+async fn handle_cpi(env: &Env) -> std::result::Result<(CachedJson, bool), ApiError> {
+    let now = now_unix_seconds();
+    let series_cache = SERIES_MEMORY_CACHE.with(Rc::clone);
+    let store = MemoryCachedDataStore::new(kv_store(env)?, &series_cache, now);
+    let result = cpi::load_cpi(&WorkerHttpClient, &store, now).await;
+    let body = serde_json::to_string(&result.response).map_err(|e| ApiError::Internal {
+        detail: format!("Failed to serialize CPI response: {e}"),
+    })?;
+    Ok((
+        CachedJson {
+            body,
+            status: if result.response.source == "cache" {
+                crate::cache::CacheStatus::Hit
+            } else {
+                crate::cache::CacheStatus::Miss
+            },
+        },
+        result.cacheable,
+    ))
+}
+
 async fn handle_search(
     normalized_query: &str,
 ) -> std::result::Result<SearchResponsePayload, ApiError> {
@@ -450,6 +476,27 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     let mut router = Router::new()
         .get("/api/health", |_req, _ctx| {
             json_ok(&serde_json::json!({ "status": "ok", "runtime": "cloudflare-workers" }))
+        })
+        .get_async("/api/cpi", |req, ctx| async move {
+            let origin = match req.url() {
+                Ok(url) => url.origin().ascii_serialization(),
+                Err(e) => {
+                    return ApiError::BadRequest {
+                        client_message: "Invalid request URL.".to_string(),
+                        internal_detail: Some(e.to_string()),
+                    }
+                    .into_response();
+                }
+            };
+            let cache_url = format!("{origin}/api/cpi");
+            serve_with_edge_cache(&cache_url, || async move {
+                match handle_cpi(&ctx.env).await {
+                    Ok((cached, true)) => public_cached_json_ok_with_ttl(cached, 86_400),
+                    Ok((cached, false)) => private_cached_json_ok(cached),
+                    Err(err) => err.into_response(),
+                }
+            })
+            .await
         })
         .get_async("/api/search", |req, _ctx| async move {
             let (normalized_query, cache_url) = match parse_search_query(&req) {

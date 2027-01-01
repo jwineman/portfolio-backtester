@@ -5,6 +5,7 @@
 //! Compiles to both native targets and `wasm32-unknown-unknown` with zero runtime/HTTP crate
 //! dependencies: callers supply an [`http::HttpClient`] implementation.
 
+pub mod cpi;
 pub mod http;
 pub mod og_chart;
 pub mod og_overlay;

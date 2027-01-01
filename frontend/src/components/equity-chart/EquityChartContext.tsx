@@ -18,6 +18,7 @@ import {
   type RebalanceStrategyFilterOption,
   type TrendRegimeSummary,
 } from '../../lib/rebalanceEvents';
+import type { CpiLoadStatus, InflationMode } from '../../lib/view/inflation';
 import type { CommonBacktestView, DcaSummary, RebalanceEvent, StrategyTelemetryPoint } from '../../types';
 import { downsampleSeries, formatCurrency, resolveEntryColors } from '../../utils';
 
@@ -73,6 +74,11 @@ export interface EquityChartProps {
   dcaSummary?: DcaSummary;
   dcaMode?: DcaChartMode;
   onChangeDcaMode?: (mode: DcaChartMode) => void;
+  inflationMode?: InflationMode;
+  onChangeInflationMode?: (mode: InflationMode) => void;
+  cpiStatus?: CpiLoadStatus;
+  cpiLastDate?: string;
+  cumulativeInflationPct?: number | null;
   dateRange?: ChartDateRangeValue;
   availableDateBounds?: { minDate: string; maxDate: string };
   onChangeDateRange?: (next: ChartDateRangeValue) => void;
@@ -98,6 +104,10 @@ export interface EquityChartContextValue {
     readonly dcaMode: DcaChartMode;
     readonly hasDca: boolean;
     readonly showDcaDollars: boolean;
+    readonly inflationMode: InflationMode;
+    readonly cpiStatus: CpiLoadStatus;
+    readonly cpiLastDate?: string;
+    readonly cumulativeInflationPct: number | null;
     readonly dateRange?: ChartDateRangeValue;
     readonly availableDateBounds?: { minDate: string; maxDate: string };
     readonly strategyFilter?: ChartStrategyFilter;
@@ -132,6 +142,7 @@ export interface EquityChartContextValue {
     readonly onToggleRebalances: () => void;
     readonly onRemoveBacktest?: (id: string) => void;
     readonly onChangeDcaMode?: (mode: DcaChartMode) => void;
+    readonly onChangeInflationMode?: (mode: InflationMode) => void;
     readonly onChangeDateRange?: (next: ChartDateRangeValue) => void;
     readonly onRemoveSelectedEvent?: (date: string) => void;
     readonly onClearSelectedEvents?: () => void;
@@ -170,6 +181,11 @@ export function EquityChartRoot({
   dcaSummary,
   dcaMode = 'dollar',
   onChangeDcaMode,
+  inflationMode = 'nominal',
+  onChangeInflationMode,
+  cpiStatus = 'idle',
+  cpiLastDate,
+  cumulativeInflationPct = null,
   dateRange,
   availableDateBounds,
   onChangeDateRange,
@@ -237,7 +253,9 @@ export function EquityChartRoot({
         title: showDcaDollars
           ? 'Money-Weighted Dollar Wealth'
           : `Growth of ${formatCurrency(data.initial_capital, 0)}`,
-        subtitle: `${data.start_date} → ${data.end_date} · ${scale === 'log' ? 'Log' : 'Linear'} scale`,
+        subtitle: `${data.start_date} → ${data.end_date} · ${scale === 'log' ? 'Log' : 'Linear'} scale${
+          inflationMode === 'real' && cpiStatus === 'ready' ? ' · Real USD (CPI)' : ''
+        }`,
         legend: visibleLegend,
       });
       setScreenshotStatus(outcome);
@@ -452,6 +470,10 @@ export function EquityChartRoot({
       dcaMode,
       hasDca,
       showDcaDollars,
+      inflationMode,
+      cpiStatus,
+      cpiLastDate,
+      cumulativeInflationPct,
       dateRange,
       availableDateBounds,
       strategyFilter,
@@ -486,6 +508,7 @@ export function EquityChartRoot({
       onToggleRebalances,
       onRemoveBacktest,
       onChangeDcaMode,
+      onChangeInflationMode,
       onChangeDateRange,
       onRemoveSelectedEvent,
       onClearSelectedEvents,
