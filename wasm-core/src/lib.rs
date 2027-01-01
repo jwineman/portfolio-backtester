@@ -6,6 +6,7 @@ use backtester_core::backtest::{self, RISK_FREE_RATE_TICKER, RiskFreeSchedule};
 use backtester_core::catalog::AssetCatalog;
 use backtester_core::market_data::MarketData;
 use backtester_core::models::{BacktestRequest, BacktestResponse, PriceSnapshotResponse};
+use backtester_core::optimizer::{self, OptimizeRequest, OptimizeResponse};
 use std::cell::RefCell;
 
 struct LoadedSnapshot {
@@ -55,6 +56,22 @@ pub fn execute_backtest(
         cpi_points,
     )
     .map_err(|e| e.to_string())
+}
+
+/// Executes the pure constrained Portfolio Optimizer against an in-memory snapshot.
+///
+/// # Errors
+/// Returns a human-readable error message if validation or optimization fails.
+pub fn execute_optimizer(
+    market_data: &MarketData,
+    cpi_points: Option<&[(String, f64)]>,
+    req: &OptimizeRequest,
+) -> Result<OptimizeResponse, String> {
+    let catalog = AssetCatalog::default()
+        .with_overrides(&req.base_request.price_feeds)
+        .map_err(|e| e.to_string())?;
+    optimizer::run_portfolio_optimizer(req, market_data, &catalog, cpi_points)
+        .map_err(|e| e.to_string())
 }
 
 // ---------------- WASM C-ABI EXPORTS ----------------
@@ -152,6 +169,40 @@ pub unsafe extern "C" fn wasm_run_backtest(ptr: *const u8, len: usize) -> i32 {
                     0
                 }
                 Err(err) => set_error(format!("serialize backtest response: {err}")),
+            },
+            Err(err) => set_error(err),
+        }
+    })
+}
+
+/// Runs an [`OptimizeRequest`] against the currently loaded snapshot, storing JSON bytes of
+/// [`OptimizeResponse`] (or `{"error": "..."}`) in the result buffer.
+///
+/// # Safety
+/// `(ptr, len)` must point to valid readable bytes in WASM linear memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wasm_run_optimizer(ptr: *const u8, len: usize) -> i32 {
+    if ptr.is_null() || len == 0 {
+        return set_error("empty optimizer request");
+    }
+    // SAFETY: caller guarantees `(ptr, len)` is a valid readable slice in linear memory.
+    let slice = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let req: OptimizeRequest = match serde_json::from_slice(slice) {
+        Ok(parsed) => parsed,
+        Err(err) => return set_error(format!("invalid optimizer request: {err}")),
+    };
+    LOADED_SNAPSHOT.with(|slot| {
+        let guard = slot.borrow();
+        let Some(loaded) = guard.as_ref() else {
+            return set_error("price snapshot not loaded in WASM engine");
+        };
+        match execute_optimizer(&loaded.market_data, loaded.cpi_points.as_deref(), &req) {
+            Ok(resp) => match serde_json::to_vec(&resp) {
+                Ok(bytes) => {
+                    set_result(bytes);
+                    0
+                }
+                Err(err) => set_error(format!("serialize optimizer response: {err}")),
             },
             Err(err) => set_error(err),
         }
