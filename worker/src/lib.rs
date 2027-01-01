@@ -273,6 +273,16 @@ where
             );
             let cpi_points: Option<Vec<(String, f64)>> = if spec.has_inflation_indexed_dca() {
                 let fetched = cpi::load_cpi(&WorkerHttpClient, store, now_unix_secs).await;
+                if let Some(reason) = fetched.failure_reason.as_deref() {
+                    console_error!(
+                        "{}",
+                        serde_json::json!({
+                            "event": "cpi_fetch_fallback",
+                            "source": fetched.response.source,
+                            "reason": reason
+                        })
+                    );
+                }
                 (!fetched.response.points.is_empty()).then_some(fetched.response.points)
             } else {
                 None
@@ -341,6 +351,16 @@ async fn handle_cpi(env: &Env) -> std::result::Result<(CachedJson, bool), ApiErr
     let series_cache = SERIES_MEMORY_CACHE.with(Rc::clone);
     let store = MemoryCachedDataStore::new(kv_store(env)?, &series_cache, now);
     let result = cpi::load_cpi(&WorkerHttpClient, &store, now).await;
+    if let Some(reason) = result.failure_reason.as_deref() {
+        console_error!(
+            "{}",
+            serde_json::json!({
+                "event": "cpi_fetch_fallback",
+                "source": result.response.source,
+                "reason": reason
+            })
+        );
+    }
     let body = serde_json::to_string(&result.response).map_err(|e| ApiError::Internal {
         detail: format!("Failed to serialize CPI response: {e}"),
     })?;

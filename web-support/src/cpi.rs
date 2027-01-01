@@ -21,6 +21,11 @@ pub const CPI_SERIES_ID: &str = "CPIAUCSL";
 /// FRED public CSV download endpoint for `CPIAUCSL`.
 pub const FRED_CPI_CSV_URL: &str = "https://fred.stlouisfed.org/graph/fredgraph.csv?id=CPIAUCSL";
 
+/// Honest descriptive User-Agent accepted by FRED's Akamai edge on both HTTP/1.1 and HTTP/2.
+/// Short bare tokens like `"portfolio-backtester/1.0"` trigger HTTP/2 `INTERNAL_ERROR` / HTTP/1.1
+/// stalls on `fred.stlouisfed.org`.
+pub const FRED_USER_AGENT: &str = "Mozilla/5.0 (compatible; PortfolioBacktester/1.0; +https://github.com/jwineman/portfolio-backtester)";
+
 /// Generous response size limit (monthly CPI since 1947 is ~20 KiB).
 pub const MAX_CPI_BODY_BYTES: usize = 512 * 1024;
 
@@ -49,6 +54,9 @@ pub struct CpiFetchResult {
     /// `true` only when fresh data was served from cache or FRED. Degraded fallback responses
     /// (`"stale_cache"` or `"unavailable"`) set this to `false` so caches serve `no-store`.
     pub cacheable: bool,
+    /// Internal diagnostic message describing why upstream FRED loading fell back to
+    /// `"stale_cache"` or `"unavailable"` (never serialized to clients).
+    pub failure_reason: Option<String>,
 }
 
 fn is_valid_iso_date(s: &str) -> bool {
@@ -160,37 +168,52 @@ pub async fn load_cpi<H: HttpClient, S: DataStore>(
         return CpiFetchResult {
             response: response_from_bars(&series.bars, "cache"),
             cacheable: true,
+            failure_reason: None,
         };
     }
 
     let req = HttpRequest::get(FRED_CPI_CSV_URL, MAX_CPI_BODY_BYTES)
-        .with_header("User-Agent", "portfolio-backtester/1.0");
+        .with_header("User-Agent", FRED_USER_AGENT)
+        .with_header("Accept", "text/csv,text/plain,*/*");
 
-    if let Ok(resp) = http.get(req).await
-        && (200..300).contains(&resp.status)
-        && let Ok(parsed_bars) = parse_fred_cpi_csv(&resp.body)
-    {
-        let cached_len = cached.as_ref().map_or(0, |s| s.bars.len());
-        if parsed_bars.len() >= cached_len.saturating_sub(2) {
-            let series = PriceSeries::new(
-                CPI_STORE_SYMBOL,
-                Some("US CPI-U All Items (SA, FRED CPIAUCSL)".to_string()),
-                Some("INDEX".to_string()),
-                parsed_bars,
-                now_unix_secs,
-            );
-            let _ = store.save_ticker(&series, now_unix_secs).await;
-            return CpiFetchResult {
-                response: response_from_bars(&series.bars, "fred"),
-                cacheable: true,
-            };
+    let failure_reason = match http.get(req).await {
+        Err(err) => format!("FRED request failed: {err}"),
+        Ok(resp) if !(200..300).contains(&resp.status) => {
+            format!("FRED returned HTTP {}", resp.status)
         }
-    }
+        Ok(resp) => match parse_fred_cpi_csv(&resp.body) {
+            Err(err) => format!("FRED CSV parse failed: {err}"),
+            Ok(parsed_bars) => {
+                let cached_len = cached.as_ref().map_or(0, |s| s.bars.len());
+                if parsed_bars.len() >= cached_len.saturating_sub(2) {
+                    let series = PriceSeries::new(
+                        CPI_STORE_SYMBOL,
+                        Some("US CPI-U All Items (SA, FRED CPIAUCSL)".to_string()),
+                        Some("INDEX".to_string()),
+                        parsed_bars,
+                        now_unix_secs,
+                    );
+                    let _ = store.save_ticker(&series, now_unix_secs).await;
+                    return CpiFetchResult {
+                        response: response_from_bars(&series.bars, "fred"),
+                        cacheable: true,
+                        failure_reason: None,
+                    };
+                }
+                format!(
+                    "FRED returned fewer CPI rows than cached ({} < {})",
+                    parsed_bars.len(),
+                    cached_len.saturating_sub(2)
+                )
+            }
+        },
+    };
 
     if let Some(series) = cached {
         return CpiFetchResult {
             response: response_from_bars(&series.bars, "stale_cache"),
             cacheable: false,
+            failure_reason: Some(failure_reason),
         };
     }
 
@@ -202,6 +225,7 @@ pub async fn load_cpi<H: HttpClient, S: DataStore>(
             source: "unavailable",
         },
         cacheable: false,
+        failure_reason: Some(failure_reason),
     }
 }
 
@@ -237,11 +261,13 @@ mod tests {
     struct StubHttp {
         response: Result<HttpResponse, String>,
         calls: Cell<usize>,
+        last_headers: RefCell<Vec<(&'static str, &'static str)>>,
     }
 
     impl HttpClient for StubHttp {
-        async fn get(&self, _req: HttpRequest) -> Result<HttpResponse, String> {
+        async fn get(&self, req: HttpRequest) -> Result<HttpResponse, String> {
             self.calls.set(self.calls.get() + 1);
+            *self.last_headers.borrow_mut() = req.headers;
             self.response.clone()
         }
     }
@@ -323,20 +349,27 @@ mod tests {
                 body: sample_fred_csv(),
             }),
             calls: Cell::new(0),
+            last_headers: RefCell::new(Vec::new()),
         };
         let store = MemoryStore::empty();
         let t0 = 1_750_000_000;
 
         let first = block_on(load_cpi(&http, &store, t0));
         assert!(first.cacheable);
+        assert!(first.failure_reason.is_none());
         assert_eq!(first.response.source, "fred");
         assert_eq!(first.response.points.len(), 13);
         assert_eq!(first.response.last_date.as_deref(), Some("2025-02-01"));
         assert_eq!(http.calls.get(), 1);
         assert_eq!(store.writes.get(), 1);
+        let headers = http.last_headers.borrow();
+        assert!(headers.contains(&("User-Agent", FRED_USER_AGENT)));
+        assert!(headers.contains(&("Accept", "text/csv,text/plain,*/*")));
+        drop(headers);
 
         let second = block_on(load_cpi(&http, &store, t0 + 3600));
         assert!(second.cacheable);
+        assert!(second.failure_reason.is_none());
         assert_eq!(second.response.source, "cache");
         assert_eq!(second.response.points.len(), 13);
         assert_eq!(http.calls.get(), 1, "fresh cache must skip FRED");
@@ -347,6 +380,7 @@ mod tests {
         let offline_http = StubHttp {
             response: Err("network unreachable".to_string()),
             calls: Cell::new(0),
+            last_headers: RefCell::new(Vec::new()),
         };
 
         // 1. Cold store + offline => empty unavailable response (never fails hard).
@@ -355,6 +389,11 @@ mod tests {
         assert!(!cold.cacheable);
         assert_eq!(cold.response.source, "unavailable");
         assert!(cold.response.points.is_empty());
+        assert!(
+            cold.failure_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("network unreachable"))
+        );
 
         // 2. Stale cache + offline => returns stale cached series cleanly.
         let cached_bars = parse_fred_cpi_csv(&sample_fred_csv()).expect("valid csv");
@@ -369,5 +408,10 @@ mod tests {
         assert!(!warm.cacheable);
         assert_eq!(warm.response.source, "stale_cache");
         assert_eq!(warm.response.points.len(), 13);
+        assert!(
+            warm.failure_reason
+                .as_deref()
+                .is_some_and(|r| r.contains("network unreachable"))
+        );
     }
 }

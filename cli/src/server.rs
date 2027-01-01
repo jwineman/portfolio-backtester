@@ -203,6 +203,12 @@ async fn handle_health() -> Response {
 async fn handle_cpi(State(state): State<Arc<ServerState>>) -> Result<Response, ApiError> {
     let now = now_unix_secs();
     let result = cpi::load_cpi(&state.http, state.store.as_ref(), now).await;
+    if let Some(reason) = result.failure_reason.as_deref() {
+        eprintln!(
+            "warn: /api/cpi fallback ({}): {reason}",
+            result.response.source
+        );
+    }
     let body = serde_json::to_string(&result.response)
         .map_err(|e| ApiError::internal(format!("Failed to serialize CPI response: {e}")))?;
     let cache_control = if result.cacheable {
@@ -270,6 +276,12 @@ async fn handle_backtest(
         RiskFreeSchedule::from_rate(body.risk_free_rate, market_data.bars(RISK_FREE_RATE_TICKER));
     let cpi_points: Option<Vec<(String, f64)>> = if spec.has_inflation_indexed_dca() {
         let fetched = backtester_web::cpi::load_cpi(&state.http, state.store.as_ref(), now).await;
+        if let Some(reason) = fetched.failure_reason.as_deref() {
+            eprintln!(
+                "warn: CPI fallback during backtest ({}): {reason}",
+                fetched.response.source
+            );
+        }
         (!fetched.response.points.is_empty()).then_some(fetched.response.points)
     } else {
         None

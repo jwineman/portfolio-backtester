@@ -52,7 +52,7 @@ export function InflationModeToggle({
         <span
           id="real-cpi-tooltip"
           role="tooltip"
-          className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-xl border border-slate-700/90 bg-slate-950/95 p-2.5 text-left font-sans text-[11px] leading-relaxed font-normal text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+          className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-left font-sans text-[11px] leading-relaxed font-normal text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
         >
           {cpiStatus === 'unavailable' ? (
             <>
@@ -205,7 +205,7 @@ export function EquityChartToolbar({
               <span
                 id="money-weighted-tooltip"
                 role="tooltip"
-                className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-xl border border-slate-700/90 bg-slate-950/95 p-2.5 text-left font-sans text-[11px] leading-relaxed font-normal text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-left font-sans text-[11px] leading-relaxed font-normal text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
               >
                 <strong className="font-semibold text-emerald-300">Money-Weighted:</strong> Shows
                 actual portfolio dollar value including all scheduled DCA deposits and withdrawals,
@@ -229,7 +229,7 @@ export function EquityChartToolbar({
               <span
                 id="time-weighted-tooltip"
                 role="tooltip"
-                className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-xl border border-slate-700/90 bg-slate-950/95 p-2.5 text-left font-sans text-[11px] leading-relaxed font-normal text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                className="pointer-events-none invisible absolute top-full right-0 z-40 mt-2 w-64 rounded-xl border border-slate-700 bg-slate-950 p-2.5 text-left font-sans text-[11px] leading-relaxed font-normal text-slate-200 opacity-0 shadow-2xl transition group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
               >
                 <strong className="font-semibold text-emerald-300">Time-Weighted:</strong> Strips
                 out external deposits and withdrawals to show pure per-dollar performance (Growth of{' '}
