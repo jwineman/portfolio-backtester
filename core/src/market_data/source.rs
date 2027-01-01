@@ -3,6 +3,7 @@
 //! pre-inception ticker/DefiLlama stitches, or synthetic leveraged portfolio backfills.
 
 use super::stitch::{apply_fee_drag_to_bars, stitch_pre_inception_bars};
+use super::treasury::{TreasuryMaturity, simulate_constant_maturity_treasury};
 use crate::catalog::AssetCatalog;
 use crate::models::{DailyBar, DataOrigin, PriceSeries, TickerCoverage, TickerMetadata};
 use crate::portfolio::{AllocationTarget, Portfolio, PortfolioSlice};
@@ -202,6 +203,25 @@ pub enum PriceFeedRule {
         #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
         fee_drag_bps: f64,
     },
+    /// Constant-maturity U.S. Treasury bond total-return simulator backed by FRED `DGS*` yields.
+    TreasurySim {
+        maturity: TreasuryMaturity,
+        #[serde(default, skip_serializing_if = "is_zero_bps")]
+        #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+        fee_drag_bps: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional))]
+        label: Option<String>,
+    },
+}
+
+/// Resolved constant-maturity Treasury simulator rule stored in [`AssetCatalog`] and [`PriceSource`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TreasurySimRule {
+    pub maturity: TreasuryMaturity,
+    #[serde(default)]
+    pub fee_drag_bps: f64,
+    pub label: String,
 }
 
 /// Resolved date-based transition rule stored in [`AssetCatalog`] and [`PriceSource`].
@@ -280,6 +300,8 @@ pub enum PriceSource {
     /// Transition smoothly from a prior source strictly before `switch_date` to an after source
     /// on and after `switch_date`.
     DateSwitch(DateSwitchRule),
+    /// Synthesize daily total-return bond prices from a FRED `DGS*` yield curve.
+    TreasurySim(TreasurySimRule),
 }
 
 impl PriceSource {
@@ -350,6 +372,7 @@ impl PriceSource {
             },
             proxy @ Self::Proxy { .. } => proxy,
             switch @ Self::DateSwitch(_) => switch,
+            sim @ Self::TreasurySim(_) => sim,
         }
     }
 
@@ -376,6 +399,7 @@ impl PriceSource {
             },
             proxy @ Self::Proxy { .. } => proxy,
             switch @ Self::DateSwitch(_) => switch,
+            sim @ Self::TreasurySim(_) => sim,
         }
     }
 
@@ -421,6 +445,7 @@ impl PriceSource {
             },
             proxy @ Self::Proxy { .. } => proxy,
             switch @ Self::DateSwitch(_) => switch,
+            sim @ Self::TreasurySim(_) => sim,
         }
     }
 
@@ -452,6 +477,7 @@ impl PriceSource {
         match self {
             Self::Live { symbol, .. } => symbol.as_str(),
             Self::Proxy { source_symbol, .. } => source_symbol.as_str(),
+            Self::TreasurySim(rule) => rule.maturity.store_symbol(),
             Self::DateSwitch(rule) => match &rule.after {
                 BackfillSource::Ticker { symbol } => symbol.as_str(),
                 BackfillSource::StoredIndex { symbol } => symbol.as_str(),
@@ -504,6 +530,19 @@ impl PriceSource {
         auto_defillama: Option<(&str, &[DailyBar])>,
     ) -> (Vec<DailyBar>, TickerCoverage) {
         let (bars, proxy_label) = match self {
+            Self::TreasurySim(rule) => {
+                let simulated = simulate_constant_maturity_treasury(
+                    &primary.bars,
+                    rule.maturity,
+                    rule.fee_drag_bps,
+                );
+                let cov_label = if rule.fee_drag_bps.abs() > 0.0 {
+                    format!("{} ({:+.0} bps)", rule.label, rule.fee_drag_bps)
+                } else {
+                    rule.label.clone()
+                };
+                (simulated, Some(cov_label))
+            }
             Self::Proxy {
                 label,
                 fee_drag_bps,

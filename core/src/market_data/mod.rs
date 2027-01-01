@@ -7,6 +7,7 @@ mod source;
 mod stitch;
 #[cfg(test)]
 mod tests;
+mod treasury;
 
 pub use crate::models::DataOrigin;
 pub use freshness::{
@@ -15,12 +16,16 @@ pub use freshness::{
 };
 pub use source::{
     Backfill, BackfillSource, DateSwitchRule, InceptionMode, PriceFeedRule, PriceSource,
-    SpliceBoundary, dbmf_backfill_portfolio, gde_backfill_portfolio, rsbt_backfill_portfolio,
-    rsst_backfill_portfolio,
+    SpliceBoundary, TreasurySimRule, dbmf_backfill_portfolio, gde_backfill_portfolio,
+    rsbt_backfill_portfolio, rsst_backfill_portfolio,
 };
 pub use stitch::{
     apply_fee_drag_to_bars, stitch_pre_inception_bars, synthesize_portfolio_bars,
     synthesize_portfolio_bars_with_catalog,
+};
+pub use treasury::{
+    FRED_TREASURY_REFRESH_COOLDOWN_SECS, TreasuryMaturity, bond_duration_and_convexity,
+    is_fred_treasury_store_symbol, simulate_constant_maturity_treasury,
 };
 
 use crate::catalog::AssetCatalog;

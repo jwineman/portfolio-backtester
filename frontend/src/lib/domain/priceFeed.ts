@@ -4,6 +4,7 @@ import type {
   Portfolio,
   PriceFeedRule,
   SpliceBoundary,
+  TreasuryMaturity,
 } from '../../types';
 import { getStorage, ISO_DATE_PATTERN } from '../../utils';
 import {
@@ -317,10 +318,59 @@ function isValidBackfillSource(raw: unknown): raw is BackfillSource {
   return false;
 }
 
+export interface TreasuryMaturityMeta {
+  readonly value: TreasuryMaturity;
+  readonly fredId: string;
+  readonly label: string;
+  readonly inceptionYear: number;
+  readonly gapNote?: string;
+}
+
+export const TREASURY_MATURITIES: readonly TreasuryMaturityMeta[] = [
+  { value: '3m', fredId: 'DGS3MO', label: '3M T-Bill (DGS3MO)', inceptionYear: 1981 },
+  { value: '1y', fredId: 'DGS1', label: '1Y Treasury (DGS1)', inceptionYear: 1962 },
+  { value: '2y', fredId: 'DGS2', label: '2Y Treasury (DGS2)', inceptionYear: 1976 },
+  { value: '5y', fredId: 'DGS5', label: '5Y Treasury (DGS5)', inceptionYear: 1962 },
+  { value: '7y', fredId: 'DGS7', label: '7Y Treasury (DGS7)', inceptionYear: 1969 },
+  { value: '10y', fredId: 'DGS10', label: '10Y Treasury (DGS10)', inceptionYear: 1962 },
+  {
+    value: '20y',
+    fredId: 'DGS20',
+    label: '20Y Treasury (DGS20)',
+    inceptionYear: 1962,
+    gapNote: 'FRED DGS20 has a gap from 1987–1993.',
+  },
+  {
+    value: '30y',
+    fredId: 'DGS30',
+    label: '30Y Treasury (DGS30)',
+    inceptionYear: 1977,
+    gapNote: 'FRED DGS30 has a gap from 2002–2006.',
+  },
+];
+
+const VALID_TREASURY_MATURITIES = new Set<string>(TREASURY_MATURITIES.map((m) => m.value));
+
+export function treasuryMaturityMeta(maturity: TreasuryMaturity): TreasuryMaturityMeta {
+  return TREASURY_MATURITIES.find((m) => m.value === maturity) ?? TREASURY_MATURITIES[5];
+}
+
 export function isValidPriceFeedRule(raw: unknown): raw is PriceFeedRule {
   if (!raw || typeof raw !== 'object') return false;
   const c = raw as Record<string, unknown>;
   if (c.kind === 'direct') return true;
+  if (c.kind === 'treasury_sim') {
+    const bps = c.fee_drag_bps ?? 0;
+    return (
+      typeof c.maturity === 'string' &&
+      VALID_TREASURY_MATURITIES.has(c.maturity) &&
+      (c.label === undefined || typeof c.label === 'string') &&
+      typeof bps === 'number' &&
+      Number.isFinite(bps) &&
+      bps >= -MAX_PRICE_FEED_FEE_DRAG_BPS &&
+      bps <= MAX_PRICE_FEED_FEE_DRAG_BPS
+    );
+  }
   if (c.kind === 'proxy') {
     const bps = c.fee_drag_bps ?? 0;
     return (
@@ -390,6 +440,16 @@ function normalizeBackfillSource(src: BackfillSource): BackfillSource {
 export function normalizePriceFeedRule(rule: PriceFeedRule): PriceFeedRule {
   if (rule.kind === 'direct') {
     return { kind: 'direct' };
+  }
+  if (rule.kind === 'treasury_sim') {
+    const trimmedLabel = rule.label?.trim();
+    const cleanBps = normalizeFeeDragBps(rule.fee_drag_bps);
+    return {
+      kind: 'treasury_sim',
+      maturity: rule.maturity,
+      ...(cleanBps !== 0 ? { fee_drag_bps: cleanBps } : {}),
+      ...(trimmedLabel ? { label: trimmedLabel.slice(0, 80) } : {}),
+    };
   }
   if (rule.kind === 'proxy') {
     const sourceSymbol = normalizeTickerSymbol(rule.source_symbol);
@@ -791,6 +851,11 @@ function formatBackfillSourceLabel(source: BackfillSource, fallbackLabel?: strin
 export function formatPriceFeedSummary(rule: PriceFeedRule): string {
   if (rule.kind === 'direct') {
     return 'Raw live feed only (default proxy/backfill disabled)';
+  }
+  if (rule.kind === 'treasury_sim') {
+    const meta = treasuryMaturityMeta(rule.maturity);
+    const labelPart = rule.label && rule.label !== meta.label ? ` (${rule.label})` : '';
+    return `Simulated ${meta.label}${labelPart}${formatFeeBpsSuffix(rule.fee_drag_bps)}`;
   }
   if (rule.kind === 'proxy') {
     const labelPart =

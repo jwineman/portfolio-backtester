@@ -3,13 +3,14 @@
 //! Shared identically between Cloudflare Workers WASM and the native Rust CLI/server so Yahoo
 //! Finance failover, GeckoTerminal/DefiLlama pagination, and autocomplete fan-out live in one place.
 
+use crate::fred::{build_fred_csv_request, parse_fred_csv};
 use crate::http::{HttpClient, HttpRequest};
 use crate::search::{
     TickerSearchResponse, encode_query_component, merge_search_results,
     parse_geckoterminal_search_pools_json, parse_yahoo_search_json,
 };
 use backtester_core::error::MarketDataError;
-use backtester_core::market_data::PriceApi;
+use backtester_core::market_data::{PriceApi, TreasuryMaturity};
 use backtester_core::models::{DailyBar, PriceSeries};
 use backtester_core::onchain::{
     GeckoPoolTarget, GeckoTokenMeta, OnChainAsset, build_defillama_price_series,
@@ -25,6 +26,7 @@ use futures_util::future::join;
 
 pub const MAX_YAHOO_BODY_BYTES: usize = 10 * 1024 * 1024; // 10 MiB
 pub const MAX_ONCHAIN_BODY_BYTES: usize = 4 * 1024 * 1024; // 4 MiB
+pub const MAX_FRED_BODY_BYTES: usize = 2 * 1024 * 1024; // 2 MiB
 pub const MAX_SEARCH_BODY_BYTES: usize = 512 * 1024; // 512 KiB
 
 const GECKOTERMINAL_BASE_URL: &str = "https://api.geckoterminal.com/api/v2";
@@ -505,36 +507,108 @@ impl<H: HttpClient> PriceApi for DefiLlamaPriceClient<H> {
     }
 }
 
-/// Composite [`PriceApi`] routing `dl:coingecko:<id>` to `defillama`, canonical
-/// `{network}:{address}` on-chain symbols to `onchain`, and traditional symbols to `yahoo`.
+/// Transport-agnostic FRED constant-maturity Treasury yield [`PriceApi`] client (`IDX-DGS*`).
 #[derive(Debug, Clone)]
-pub struct CompositePriceApi<Y, O, D> {
-    pub yahoo: Y,
-    pub onchain: O,
-    pub defillama: D,
+pub struct FredTreasuryPriceClient<H> {
+    pub http: H,
 }
 
-impl<H: HttpClient + Clone>
-    CompositePriceApi<YahooPriceClient<H>, GeckoTerminalPriceClient<H>, DefiLlamaPriceClient<H>>
-{
-    /// Builds a standard Yahoo + GeckoTerminal + DefiLlama composite client backed by a shared [`HttpClient`].
+impl<H: HttpClient> FredTreasuryPriceClient<H> {
     #[must_use]
-    pub fn from_http(http: H) -> Self {
-        Self {
-            yahoo: YahooPriceClient::new(http.clone()),
-            onchain: GeckoTerminalPriceClient::new(http.clone()),
-            defillama: DefiLlamaPriceClient::new(http),
-        }
+    pub const fn new(http: H) -> Self {
+        Self { http }
     }
 }
 
-impl<Y: PriceApi, O: PriceApi, D: PriceApi> PriceApi for CompositePriceApi<Y, O, D> {
+impl<H: HttpClient> PriceApi for FredTreasuryPriceClient<H> {
     async fn fetch_full_history(
         &self,
         symbol: &str,
         now_unix_secs: i64,
     ) -> Result<PriceSeries, MarketDataError> {
-        if parse_defillama_coingecko_id(symbol).is_some() {
+        let Some(maturity) = TreasuryMaturity::from_store_symbol(symbol) else {
+            return Err(MarketDataError::NotFound {
+                symbol: symbol.to_string(),
+            });
+        };
+        let req = build_fred_csv_request(maturity.fred_series_id(), MAX_FRED_BODY_BYTES);
+        let resp = self
+            .http
+            .get(req)
+            .await
+            .map_err(|detail| MarketDataError::Upstream {
+                symbol: symbol.to_string(),
+                detail,
+            })?;
+        if resp.status == 404 {
+            return Err(MarketDataError::NotFound {
+                symbol: symbol.to_string(),
+            });
+        }
+        if !(200..300).contains(&resp.status) {
+            return Err(MarketDataError::Upstream {
+                symbol: symbol.to_string(),
+                detail: format!("FRED returned HTTP {}", resp.status),
+            });
+        }
+        let bars =
+            parse_fred_csv(&resp.body, maturity.fred_series_id(), 2, true).map_err(|detail| {
+                MarketDataError::Upstream {
+                    symbol: symbol.to_string(),
+                    detail,
+                }
+            })?;
+        Ok(PriceSeries::new(
+            symbol,
+            Some(maturity.label().to_string()),
+            Some("USD".to_string()),
+            bars,
+            now_unix_secs,
+        ))
+    }
+}
+
+/// Composite [`PriceApi`] routing `IDX-DGS*` to `fred`, `dl:coingecko:<id>` to `defillama`,
+/// canonical `{network}:{address}` on-chain symbols to `onchain`, and traditional symbols to `yahoo`.
+#[derive(Debug, Clone)]
+pub struct CompositePriceApi<Y, O, D, F> {
+    pub yahoo: Y,
+    pub onchain: O,
+    pub defillama: D,
+    pub fred: F,
+}
+
+impl<H: HttpClient + Clone>
+    CompositePriceApi<
+        YahooPriceClient<H>,
+        GeckoTerminalPriceClient<H>,
+        DefiLlamaPriceClient<H>,
+        FredTreasuryPriceClient<H>,
+    >
+{
+    /// Builds a standard Yahoo + GeckoTerminal + DefiLlama + FRED composite client backed by a shared [`HttpClient`].
+    #[must_use]
+    pub fn from_http(http: H) -> Self {
+        Self {
+            yahoo: YahooPriceClient::new(http.clone()),
+            onchain: GeckoTerminalPriceClient::new(http.clone()),
+            defillama: DefiLlamaPriceClient::new(http.clone()),
+            fred: FredTreasuryPriceClient::new(http),
+        }
+    }
+}
+
+impl<Y: PriceApi, O: PriceApi, D: PriceApi, F: PriceApi> PriceApi
+    for CompositePriceApi<Y, O, D, F>
+{
+    async fn fetch_full_history(
+        &self,
+        symbol: &str,
+        now_unix_secs: i64,
+    ) -> Result<PriceSeries, MarketDataError> {
+        if TreasuryMaturity::from_store_symbol(symbol).is_some() {
+            self.fred.fetch_full_history(symbol, now_unix_secs).await
+        } else if parse_defillama_coingecko_id(symbol).is_some() {
             self.defillama
                 .fetch_full_history(symbol, now_unix_secs)
                 .await
@@ -551,7 +625,11 @@ impl<Y: PriceApi, O: PriceApi, D: PriceApi> PriceApi for CompositePriceApi<Y, O,
         period1_unix_secs: i64,
         now_unix_secs: i64,
     ) -> Result<PriceSeries, MarketDataError> {
-        if parse_defillama_coingecko_id(symbol).is_some() {
+        if TreasuryMaturity::from_store_symbol(symbol).is_some() {
+            self.fred
+                .fetch_range(symbol, period1_unix_secs, now_unix_secs)
+                .await
+        } else if parse_defillama_coingecko_id(symbol).is_some() {
             self.defillama
                 .fetch_range(symbol, period1_unix_secs, now_unix_secs)
                 .await
@@ -812,6 +890,7 @@ mod tests {
             yahoo: RecordingPriceApi::new(),
             onchain: RecordingPriceApi::new(),
             defillama: RecordingPriceApi::new(),
+            fred: RecordingPriceApi::new(),
         };
 
         block_on(async {
@@ -1064,6 +1143,7 @@ mod tests {
             yahoo: RecordingPriceApi::new(),
             onchain: GeckoTerminalPriceClient::new(&stub_http),
             defillama: DefiLlamaPriceClient::new(&stub_http),
+            fred: RecordingPriceApi::new(),
         };
 
         let tickers = vec![drv_symbol.clone()];
@@ -1147,6 +1227,7 @@ mod tests {
             yahoo: RecordingPriceApi::new(),
             onchain: GeckoTerminalPriceClient::new(&stub_http),
             defillama: DefiLlamaPriceClient::new(&stub_http),
+            fred: RecordingPriceApi::new(),
         };
 
         let tickers = vec![symbol.clone()];
@@ -1184,6 +1265,7 @@ mod tests {
             yahoo: RecordingPriceApi::new(),
             onchain: GeckoTerminalPriceClient::new(&stub_http),
             defillama: DefiLlamaPriceClient::new(&stub_http),
+            fred: RecordingPriceApi::new(),
         };
 
         let tickers = vec![missing_symbol.clone()];
@@ -1220,6 +1302,7 @@ mod tests {
             yahoo: RecordingPriceApi::new(),
             onchain: GeckoTerminalPriceClient::new(&stub_http),
             defillama: DefiLlamaPriceClient::new(&stub_http),
+            fred: RecordingPriceApi::new(),
         };
 
         let tickers = vec![symbol.clone()];

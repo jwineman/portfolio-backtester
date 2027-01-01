@@ -6,6 +6,7 @@
 //! dependencies: callers supply an [`http::HttpClient`] implementation.
 
 pub mod cpi;
+pub mod fred;
 pub mod http;
 pub mod og_chart;
 pub mod og_overlay;

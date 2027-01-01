@@ -7,6 +7,8 @@ import {
   formatPriceFeedSummary,
   MAX_PRICE_FEED_FEE_DRAG_BPS,
   resolveEffectivePriceFeeds,
+  TREASURY_MATURITIES,
+  treasuryMaturityMeta,
   type PriceFeedEntry,
 } from '../lib/domain/priceFeed';
 import {
@@ -24,6 +26,7 @@ import type {
   Portfolio,
   PriceFeedRule,
   SpliceBoundary,
+  TreasuryMaturity,
 } from '../types';
 import { formatWeightPct, ISO_DATE_PATTERN } from '../utils';
 import { DatePicker } from './DatePicker';
@@ -46,7 +49,7 @@ interface PriceFeedsPageProps {
   onSaveSharedPriceFeeds?: () => void;
 }
 
-type FeedMode = 'stitch' | 'proxy' | 'date_switch';
+type FeedMode = 'stitch' | 'proxy' | 'date_switch' | 'treasury_sim';
 type StitchSourceKind = 'ticker' | 'stored_index' | 'portfolio';
 type BoundaryKind = 'live_inception' | 'before_date';
 
@@ -58,6 +61,7 @@ interface PriceFeedFormState {
   switchPriorTicker: string;
   switchAfterTicker: string;
   switchDate: string;
+  treasuryMaturity: TreasuryMaturity;
   stitchSourceKind: StitchSourceKind;
   stitchTicker: string;
   stitchIndex: string;
@@ -79,6 +83,7 @@ function createInitialFormState(defaultPortfolioKey: string): PriceFeedFormState
     switchPriorTicker: '',
     switchAfterTicker: '',
     switchDate: '',
+    treasuryMaturity: '10y',
     stitchSourceKind: 'ticker',
     stitchTicker: '',
     stitchIndex: BUILT_IN_STORED_INDEXES[0]?.symbol ?? 'IDX-MARNX',
@@ -190,6 +195,19 @@ export function PriceFeedsPage({
       return;
     }
 
+    if (editableRule.kind === 'treasury_sim') {
+      setForm({
+        ...createInitialFormState(defaultPortfolioKey),
+        editingTarget: entry.ticker,
+        targetSymbol: entry.ticker,
+        mode: 'treasury_sim',
+        treasuryMaturity: editableRule.maturity,
+        feeDragBps: String(editableRule.fee_drag_bps ?? 0),
+        label: editableRule.label ?? '',
+      });
+      return;
+    }
+
     if (editableRule.kind === 'date_switch') {
       const priorSym = editableRule.prior.kind === 'ticker' ? editableRule.prior.symbol : '';
       const afterSym = editableRule.after.kind === 'ticker' ? editableRule.after.symbol : '';
@@ -294,6 +312,12 @@ export function PriceFeedsPage({
       }
       return null;
     }
+    if (form.mode === 'treasury_sim') {
+      if (!feeBpsValid) {
+        return `Annual fee adjustment must be between -${MAX_PRICE_FEED_FEE_DRAG_BPS} and ${MAX_PRICE_FEED_FEE_DRAG_BPS} bps.`;
+      }
+      return null;
+    }
     if (form.mode === 'date_switch') {
       if (!isValidTickerSymbol(form.switchPriorTicker)) {
         return 'Enter a valid prior source ticker (e.g. VFINX).';
@@ -350,6 +374,14 @@ export function PriceFeedsPage({
         source_symbol: sourceSym,
         ...(customLabel && customLabel !== sourceSym ? { label: customLabel } : {}),
         ...(parsedFeeBps !== 0 ? { fee_drag_bps: parsedFeeBps } : {}),
+      };
+    } else if (form.mode === 'treasury_sim') {
+      const customLabel = form.label.trim();
+      rule = {
+        kind: 'treasury_sim',
+        maturity: form.treasuryMaturity,
+        ...(parsedFeeBps !== 0 ? { fee_drag_bps: parsedFeeBps } : {}),
+        ...(customLabel ? { label: customLabel } : {}),
       };
     } else if (form.mode === 'date_switch') {
       const priorSym = normalizeTickerSymbol(form.switchPriorTicker);
@@ -500,15 +532,20 @@ export function PriceFeedsPage({
               const modeLabel =
                 entry.rule.kind === 'proxy'
                   ? 'Full Proxy'
-                  : entry.rule.kind === 'date_switch'
-                    ? 'Date Switch'
-                    : entry.rule.kind === 'stitch'
-                      ? 'Pre-Inception Stitch'
-                      : 'Live Only';
+                  : entry.rule.kind === 'treasury_sim'
+                    ? 'Treasury Sim'
+                    : entry.rule.kind === 'date_switch'
+                      ? 'Date Switch'
+                      : entry.rule.kind === 'stitch'
+                        ? 'Pre-Inception Stitch'
+                        : 'Live Only';
 
               const sourceKindBadge = (() => {
                 if (entry.rule.kind === 'proxy') {
                   return describeSourceProvider(entry.rule.source_symbol);
+                }
+                if (entry.rule.kind === 'treasury_sim') {
+                  return treasuryMaturityMeta(entry.rule.maturity).fredId;
                 }
                 if (entry.rule.kind === 'date_switch') {
                   return entry.rule.switch_date;
@@ -665,7 +702,7 @@ export function PriceFeedsPage({
             <div
               role="group"
               aria-label="Extension mode"
-              className="mt-1.5 grid grid-cols-3 gap-2"
+              className="mt-1.5 grid grid-cols-2 gap-2"
             >
               <button
                 type="button"
@@ -721,10 +758,141 @@ export function PriceFeedsPage({
                   Transition between two feeds on a date
                 </div>
               </button>
+              <button
+                type="button"
+                aria-pressed={form.mode === 'treasury_sim'}
+                onClick={() => {
+                  setForm((prev) => ({ ...prev, mode: 'treasury_sim' }));
+                  setSaveError(null);
+                }}
+                className={`rounded-xl border px-3 py-2 text-left transition ${
+                  form.mode === 'treasury_sim'
+                    ? 'border-emerald-500/60 bg-emerald-500/15 text-emerald-100'
+                    : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                }`}
+              >
+                <div className="text-xs font-semibold">Treasury Sim</div>
+                <div className="mt-0.5 text-[10px] text-slate-400">
+                  Simulate FRED DGS* bond total return
+                </div>
+              </button>
             </div>
           </div>
 
-          {form.mode === 'proxy' ? (
+          {form.mode === 'treasury_sim' ? (
+            <div className="space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3">
+              <div>
+                <span className="block px-1 text-[10px] font-medium tracking-wider text-slate-500 uppercase">
+                  Quick Presets
+                </span>
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      { sym: 'UST10SIM', maturity: '10y', fee: '15', label: '10Y Treasury (IEF-like)' },
+                      { sym: 'UST20SIM', maturity: '20y', fee: '15', label: '20Y Treasury (TLT-like)' },
+                      { sym: 'TBILLSIM', maturity: '3m', fee: '0', label: '3M T-Bill (DGS3MO)' },
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset.sym}
+                      type="button"
+                      onClick={() => {
+                        setForm((prev) => ({
+                          ...prev,
+                          targetSymbol: prev.editingTarget ? prev.targetSymbol : preset.sym,
+                          treasuryMaturity: preset.maturity,
+                          feeDragBps: preset.fee,
+                          label: preset.label,
+                        }));
+                        setSaveError(null);
+                      }}
+                      className="cursor-pointer rounded-lg border border-slate-700/80 bg-slate-900/80 px-2.5 py-1 text-[11px] font-medium text-slate-200 transition hover:border-emerald-500/50 hover:text-white"
+                    >
+                      {preset.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="grid items-end gap-3 sm:grid-cols-[1fr_140px]">
+                <div>
+                  <label
+                    htmlFor="price-feed-treasury-maturity"
+                    className="block truncate px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Maturity
+                  </label>
+                  <select
+                    id="price-feed-treasury-maturity"
+                    value={form.treasuryMaturity}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        treasuryMaturity: e.target.value as TreasuryMaturity,
+                      }))
+                    }
+                    className="mt-1.5 h-[38px] w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-2.5 text-xs text-slate-100 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                  >
+                    {TREASURY_MATURITIES.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label} · {m.inceptionYear}+
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label
+                    htmlFor="price-feed-treasury-fee-bps"
+                    className="block truncate px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                  >
+                    Fee Drag (bps)
+                  </label>
+                  <input
+                    id="price-feed-treasury-fee-bps"
+                    type="number"
+                    min={-MAX_PRICE_FEED_FEE_DRAG_BPS}
+                    max={MAX_PRICE_FEED_FEE_DRAG_BPS}
+                    step={1}
+                    value={form.feeDragBps}
+                    onChange={(e) => setForm((prev) => ({ ...prev, feeDragBps: e.target.value }))}
+                    placeholder="15"
+                    className="mt-1.5 h-[38px] w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label
+                  htmlFor="price-feed-treasury-label"
+                  className="block truncate px-1 text-[11px] font-medium tracking-wider text-slate-500 uppercase"
+                >
+                  Label (Optional)
+                </label>
+                <input
+                  id="price-feed-treasury-label"
+                  type="text"
+                  maxLength={80}
+                  value={form.label}
+                  onChange={(e) => setForm((prev) => ({ ...prev, label: e.target.value }))}
+                  placeholder={treasuryMaturityMeta(form.treasuryMaturity).label}
+                  className="mt-1.5 w-full rounded-xl border border-slate-700/80 bg-slate-950/80 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <p className="px-1 text-[11px] text-slate-500">
+                Synthesizes daily total returns from FRED{' '}
+                <code className="font-mono text-slate-300">
+                  {treasuryMaturityMeta(form.treasuryMaturity).fredId}
+                </code>{' '}
+                using coupon carry, modified duration, and convexity (cached 24h). Built-in
+                TLT/IEF/SHY defaults remain unchanged.
+                {treasuryMaturityMeta(form.treasuryMaturity).gapNote && (
+                  <span className="ml-1 text-amber-300">
+                    {treasuryMaturityMeta(form.treasuryMaturity).gapNote}
+                  </span>
+                )}
+              </p>
+            </div>
+          ) : form.mode === 'proxy' ? (
             <div className="space-y-3 rounded-xl border border-slate-800/80 bg-slate-950/60 p-3">
               <div>
                 <label
