@@ -5,6 +5,7 @@ import { pathForBacktestTab } from '../lib/chartUrlState';
 import { AppLink } from './AppLink';
 import { AnnualReturnsChart } from './AnnualReturnsChart';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
+import { CorrelationMatrixCard } from './CorrelationMatrixCard';
 import { DrawdownChart } from './DrawdownChart';
 import { EquityChart } from './EquityChart';
 import { MetricsTable } from './MetricsTable';
@@ -320,6 +321,11 @@ export function BacktestWorkspace() {
                     )}
                     <DrawdownChart className="mt-3" data={commonView} hidden={hiddenSeries} />
                     <AnnualReturnsChart
+                      className="mt-3"
+                      data={chartView ?? commonView}
+                      hidden={hiddenSeries}
+                    />
+                    <CorrelationMatrixCard
                       className="mt-3"
                       data={chartView ?? commonView}
                       hidden={hiddenSeries}

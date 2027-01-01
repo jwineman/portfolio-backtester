@@ -474,6 +474,152 @@ export function computeSeriesBetas(
   return out;
 }
 
+export type ReturnFrequency = 'daily' | 'monthly';
+
+export interface CorrelationBetaMatrix {
+  tickers: string[];
+  correlations: (number | null)[][];
+  /** Row `i` Beta relative to Column `j`: `Cov(r_i, r_j) / Var(r_j)`. */
+  betas: (number | null)[][];
+  /** Mean of unique off-diagonal correlation pairs (`i < j`). */
+  avgPairwiseCorrelation: number | null;
+  /** Number of return periods in the underlying sampled series. */
+  sampleCount: number;
+}
+
+function sampleSeriesPoints(
+  series: ReadonlyArray<{
+    readonly date: string;
+    readonly benchmarks: Readonly<Record<string, number>>;
+  }>,
+  frequency: ReturnFrequency
+): ReadonlyArray<{ readonly date: string; readonly benchmarks: Readonly<Record<string, number>> }> {
+  if (frequency === 'daily') return series;
+  const monthEnds: Array<{
+    readonly date: string;
+    readonly benchmarks: Readonly<Record<string, number>>;
+  }> = [];
+  for (const pt of series) {
+    const ym = pt.date.slice(0, 7);
+    const prev = monthEnds[monthEnds.length - 1];
+    if (prev && prev.date.slice(0, 7) === ym) {
+      monthEnds[monthEnds.length - 1] = pt;
+    } else {
+      monthEnds.push(pt);
+    }
+  }
+  return monthEnds;
+}
+
+/**
+ * Computes pairwise Pearson correlations, row-vs-column Betas, and average off-diagonal
+ * pairwise correlation across `tickers` on either daily or month-end return series.
+ */
+export function computeCorrelationBetaMatrix(
+  series: ReadonlyArray<{
+    readonly date: string;
+    readonly benchmarks: Readonly<Record<string, number>>;
+  }>,
+  tickers: readonly string[],
+  frequency: ReturnFrequency
+): CorrelationBetaMatrix {
+  const n = tickers.length;
+  const emptyMatrix = () => Array.from({ length: n }, () => Array<number | null>(n).fill(null));
+  const sampled = sampleSeriesPoints(series, frequency);
+  const sampleCount = Math.max(0, sampled.length - 1);
+
+  if (n === 0 || sampled.length < 3) {
+    return {
+      tickers: [...tickers],
+      correlations: emptyMatrix(),
+      betas: emptyMatrix(),
+      avgPairwiseCorrelation: null,
+      sampleCount,
+    };
+  }
+
+  const correlations = emptyMatrix();
+  const betas = emptyMatrix();
+  let pairSum = 0;
+  let pairCount = 0;
+
+  for (let i = 0; i < n; i++) {
+    const ti = tickers[i];
+    for (let j = i; j < n; j++) {
+      const tj = tickers[j];
+      const ri: number[] = [];
+      const rj: number[] = [];
+
+      for (let k = 1; k < sampled.length; k++) {
+        const i0 = sampled[k - 1].benchmarks[ti];
+        const i1 = sampled[k].benchmarks[ti];
+        const j0 = sampled[k - 1].benchmarks[tj];
+        const j1 = sampled[k].benchmarks[tj];
+        if (
+          typeof i0 === 'number' &&
+          typeof i1 === 'number' &&
+          typeof j0 === 'number' &&
+          typeof j1 === 'number' &&
+          i0 > 0 &&
+          j0 > 0 &&
+          Number.isFinite(i1) &&
+          Number.isFinite(j1)
+        ) {
+          ri.push(i1 / i0 - 1);
+          rj.push(j1 / j0 - 1);
+        }
+      }
+
+      if (ri.length < 2) continue;
+
+      const m = ri.length;
+      const meanI = ri.reduce((a, b) => a + b, 0) / m;
+      const meanJ = rj.reduce((a, b) => a + b, 0) / m;
+      let cov = 0;
+      let varI = 0;
+      let varJ = 0;
+      for (let k = 0; k < m; k++) {
+        const di = ri[k] - meanI;
+        const dj = rj[k] - meanJ;
+        cov += di * dj;
+        varI += di * di;
+        varJ += dj * dj;
+      }
+
+      if (i === j) {
+        if (varI > 1e-12) {
+          correlations[i][i] = 1.0;
+          betas[i][i] = 1.0;
+        }
+        continue;
+      }
+
+      const denom = Math.sqrt(varI * varJ);
+      if (denom > 1e-12) {
+        const corr = Math.max(-1, Math.min(1, cov / denom));
+        correlations[i][j] = corr;
+        correlations[j][i] = corr;
+        pairSum += corr;
+        pairCount += 1;
+      }
+      if (varJ > 1e-12) {
+        betas[i][j] = cov / varJ;
+      }
+      if (varI > 1e-12) {
+        betas[j][i] = cov / varI;
+      }
+    }
+  }
+
+  return {
+    tickers: [...tickers],
+    correlations,
+    betas,
+    avgPairwiseCorrelation: pairCount > 0 ? pairSum / pairCount : null,
+    sampleCount,
+  };
+}
+
 export interface MirroredDcaPoint {
   dcaValue: number;
   netInvested: number;
