@@ -420,4 +420,54 @@ describe('StrategyEditor deterministic strategy names', () => {
       screen.getByText(/volatility lookback must be between 5 and 504 trading days/i)
     ).toBeInTheDocument();
   });
+
+  it('creates DCA with end date, annual growth, and CPI indexing modifiers', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    render(<StrategyEditor strategies={[]} onSaveStrategy={onSave} />);
+
+    await user.selectOptions(screen.getByLabelText(/strategy type/i), 'dca');
+    await user.type(screen.getByLabelText(/amount/i), '500');
+    await user.click(screen.getByRole('button', { name: /\+ end date, growth & cpi indexing/i }));
+    await user.type(screen.getByLabelText(/annual growth/i), '3');
+    await user.click(screen.getByLabelText(/inflation indexed/i));
+
+    await user.click(screen.getByRole('button', { name: /save strategy/i }));
+    expect(onSave).toHaveBeenLastCalledWith({
+      kind: 'dca',
+      name: 'DCA +$500 Monthly (+3%/yr CPI)',
+      direction: 'contribute',
+      amount: 500,
+      frequency: 'monthly',
+      annual_growth_pct: 3,
+      inflation_indexed: true,
+    });
+  });
+
+  it('creates One-Time Cashflow and Cashflow Routing strategies', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+    render(<StrategyEditor strategies={[]} onSaveStrategy={onSave} />);
+
+    await user.selectOptions(screen.getByLabelText(/strategy type/i), 'one_time_cashflow');
+    await user.type(screen.getByLabelText(/amount/i), '2500');
+    await user.click(screen.getByRole('button', { name: /save strategy/i }));
+    expect(onSave).toHaveBeenLastCalledWith({
+      kind: 'one_time_cashflow',
+      name: 'One-Time +$2,500 2020-03-23',
+      direction: 'contribute',
+      amount: 2500,
+      date: '2020-03-23',
+    });
+
+    await user.selectOptions(screen.getByLabelText(/strategy type/i), 'cashflow_routing');
+    await user.selectOptions(screen.getByLabelText(/routing policy/i), 'asset');
+    await user.type(screen.getByLabelText(/target ticker/i), 'sgov');
+    await user.click(screen.getByRole('button', { name: /save strategy/i }));
+    expect(onSave).toHaveBeenLastCalledWith({
+      kind: 'cashflow_routing',
+      name: 'Cashflow Routing (SGOV)',
+      mode: { mode: 'asset', ticker: 'SGOV' },
+    });
+  });
 });

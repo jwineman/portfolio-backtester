@@ -443,6 +443,9 @@ fn runs_recursive_portfolio_with_dca_and_populates_dual_twr_and_dollar_series() 
                 direction: CashFlowDirection::Contribute,
                 amount: 1_000.0,
                 frequency: DcaFrequency::Monthly,
+                end_date: None,
+                annual_growth_pct: 0.0,
+                inflation_indexed: false,
             },
         ],
     };
@@ -772,6 +775,9 @@ fn dca_money_weighted_metrics_cushion_drawdown_and_compute_exact_xirr_on_rebound
             direction: CashFlowDirection::Contribute,
             amount: 10_000.0,
             frequency: DcaFrequency::Monthly,
+            end_date: None,
+            annual_growth_pct: 0.0,
+            inflation_indexed: false,
         }],
     };
 
@@ -969,6 +975,9 @@ fn dca_contributions_do_not_increment_rebalance_count_when_rebalance_strategy_do
                 direction: CashFlowDirection::Contribute,
                 amount: 100.0,
                 frequency: DcaFrequency::Weekly,
+                end_date: None,
+                annual_growth_pct: 0.0,
+                inflation_indexed: false,
             },
         ],
     };
@@ -1073,6 +1082,9 @@ fn trend_following_trades_record_signal_rebalances_and_cash_weights_without_coun
         direction: CashFlowDirection::Contribute,
         amount: 100.0,
         frequency: DcaFrequency::Weekly,
+        end_date: None,
+        annual_growth_pct: 0.0,
+        inflation_indexed: false,
     };
 
     // Run WITHOUT DCA first

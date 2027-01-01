@@ -193,6 +193,68 @@ pub fn run_portfolio_backtest_with_catalog(
     market_data: &MarketData,
     catalog: &AssetCatalog,
 ) -> Result<BacktestResponse, BacktestError> {
+    run_portfolio_backtest_with_catalog_and_cpi(req, spec, rf_schedule, market_data, catalog, None)
+}
+
+/// Forward-fills monthly CPI observations `(date, index)` onto `dates` and normalizes each day
+/// by the CPI level active at `sim_start_idx`. Returns `None` if no valid base level exists.
+fn build_cpi_scale(
+    dates: &[NaiveDate],
+    sim_start_idx: usize,
+    cpi_points: &[(String, f64)],
+) -> Option<Vec<f64>> {
+    let mut parsed: Vec<(NaiveDate, f64)> = cpi_points
+        .iter()
+        .filter_map(|(d, v)| {
+            if v.is_finite() && *v > 0.0 {
+                NaiveDate::parse_from_str(d.trim(), "%Y-%m-%d")
+                    .ok()
+                    .map(|nd| (nd, *v))
+            } else {
+                None
+            }
+        })
+        .collect();
+    if parsed.is_empty() || dates.is_empty() {
+        return None;
+    }
+    parsed.sort_by_key(|(d, _)| *d);
+
+    let mut out = Vec::with_capacity(dates.len());
+    let mut cursor = 0usize;
+    let mut last_cpi: Option<f64> = None;
+    for &day in dates {
+        while cursor < parsed.len() && parsed[cursor].0 <= day {
+            last_cpi = Some(parsed[cursor].1);
+            cursor += 1;
+        }
+        out.push(last_cpi.unwrap_or(parsed[0].1));
+    }
+
+    let base = out
+        .get(sim_start_idx)
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)?;
+    for v in &mut out {
+        *v /= base;
+    }
+    Some(out)
+}
+
+/// Runs a full recursive portfolio backtest with an explicit [`AssetCatalog`] and optional monthly
+/// CPI observations (`(YYYY-MM-DD, index)`) for inflation-indexed DCA cash flows.
+///
+/// # Errors
+///
+/// Returns [`BacktestError`] if required historical bars are missing or validation fails.
+pub fn run_portfolio_backtest_with_catalog_and_cpi(
+    req: &BacktestRequest,
+    spec: Portfolio,
+    rf_schedule: RiskFreeSchedule<'_>,
+    market_data: &MarketData,
+    catalog: &AssetCatalog,
+    cpi_points: Option<&[(String, f64)]>,
+) -> Result<BacktestResponse, BacktestError> {
     let bars_by_ticker = &market_data.bars_by_ticker;
     let coverage_by_ticker = &market_data.coverage_by_ticker;
     let leaf_tickers = spec.leaf_tickers();
@@ -414,6 +476,9 @@ pub fn run_portfolio_backtest_with_catalog(
 
     let price_table = PriceTable::new(all_naive_dates, table_entries);
     let p0 = price_table.day_valuation_map(sim_start_idx);
+    let cpi_scale: Option<Vec<f64>> =
+        cpi_points.and_then(|pts| build_cpi_scale(price_table.dates(), sim_start_idx, pts));
+
     let mut portfolio = Account::from_portfolio_indexed(
         &spec,
         req.initial_capital,
@@ -651,6 +716,7 @@ pub fn run_portfolio_backtest_with_catalog(
             sim_start_index: sim_start_idx,
             dates: price_table.dates(),
             prices: &price_table,
+            cpi_scale: cpi_scale.as_deref(),
         };
         let (account, plan) = apply_strategies_recursive(portfolio, &ctx);
 

@@ -51,6 +51,9 @@ fn weekly_and_monthly_dca_contributions_track_exact_net_invested_and_dollar_valu
             direction: CashFlowDirection::Contribute,
             amount,
             frequency: freq,
+            end_date: None,
+            annual_growth_pct: 0.0,
+            inflation_indexed: false,
         };
 
         for (shape, portfolio) in portfolio_matrix(&[dca]) {
@@ -124,6 +127,9 @@ fn dca_on_flat_prices_equals_initial_capital_plus_total_contributions_with_zero_
         direction: CashFlowDirection::Contribute,
         amount: 100.0,
         frequency: DcaFrequency::Weekly,
+        end_date: None,
+        annual_growth_pct: 0.0,
+        inflation_indexed: false,
     };
     let expected_events = count_dca_events(DcaFrequency::Weekly, &dates);
     let expected_final = 10_000.0 + (expected_events as f64) * 100.0;
@@ -188,6 +194,9 @@ fn dca_water_filling_buys_underweight_slices_first_and_avoids_unnecessary_taxabl
             direction: CashFlowDirection::Contribute,
             amount: 1_000.0,
             frequency: DcaFrequency::Monthly,
+            end_date: None,
+            annual_growth_pct: 0.0,
+            inflation_indexed: false,
         },
         Strategy::DriftBandRebalance {
             name: "Drift Band ±5%".to_string(),
@@ -231,6 +240,9 @@ fn dca_withdrawals_sell_overweight_slices_first_reduce_net_invested_and_clamp_at
         direction: CashFlowDirection::Withdraw,
         amount: 2_500.0,
         frequency: DcaFrequency::Monthly,
+        end_date: None,
+        annual_growth_pct: 0.0,
+        inflation_indexed: false,
     };
 
     for (shape, portfolio) in portfolio_matrix(&[withdraw]) {
@@ -296,6 +308,9 @@ fn dca_money_weighted_return_diverges_from_twr_correctly_across_rebound_and_cras
         direction: CashFlowDirection::Contribute,
         amount: 500.0,
         frequency: DcaFrequency::Weekly,
+        end_date: None,
+        annual_growth_pct: 0.0,
+        inflation_indexed: false,
     };
     let portfolio = Portfolio {
         name: "Single Asset".to_string(),

@@ -390,6 +390,7 @@ impl Portfolio {
         let mut has_risk_parity = false;
         let mut has_vol_targeting = false;
         let mut has_dividend_reinvestment = false;
+        let mut has_cashflow_routing = false;
         let mut has_tax_drag = false;
         let mut has_leverage = false;
         let mut has_fixed_leverage = false;
@@ -432,6 +433,14 @@ impl Portfolio {
                         )));
                     }
                     has_dividend_reinvestment = true;
+                }
+                Strategy::CashflowRouting { .. } => {
+                    if has_cashflow_routing {
+                        return Err(BacktestError::Validation(format!(
+                            "Portfolio '{name}' may attach at most one cashflow routing strategy."
+                        )));
+                    }
+                    has_cashflow_routing = true;
                 }
                 Strategy::TaxDrag { .. } => {
                     if depth > 0 {
@@ -532,6 +541,23 @@ impl Portfolio {
             name,
             slices: normalized_slices,
             strategies: normalized_strategies,
+        })
+    }
+
+    /// Returns `true` if this portfolio or any nested sub-portfolio uses an inflation-indexed DCA strategy.
+    #[must_use]
+    pub fn has_inflation_indexed_dca(&self) -> bool {
+        self.strategies.iter().any(|s| {
+            matches!(
+                s,
+                Strategy::Dca {
+                    inflation_indexed: true,
+                    ..
+                }
+            )
+        }) || self.slices.iter().any(|slice| match &slice.target {
+            AllocationTarget::Ticker { .. } => false,
+            AllocationTarget::Portfolio { portfolio } => portfolio.has_inflation_indexed_dca(),
         })
     }
 
