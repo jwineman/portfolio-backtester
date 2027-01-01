@@ -30,6 +30,7 @@ interface RetirementStatsCardProps {
   hidden: Record<string, boolean>;
   selectedKey?: string;
   className?: string;
+  defaultExpanded?: boolean;
 }
 
 const STATUS_COLOR: Record<StartYearStatus, string> = {
@@ -125,8 +126,9 @@ export function RetirementStatsCard({
   hidden,
   selectedKey = '',
   className = '',
+  defaultExpanded = false,
 }: RetirementStatsCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [overrideTicker, setOverrideTicker] = useState<string | null>(null);
   const [selectedHorizon, setSelectedHorizon] = useState<RetirementHorizonYears | null>(null);
   const [withdrawalRatePct, setWithdrawalRatePct] = useState<number>(4);

@@ -454,4 +454,41 @@ describe('MetricsTable', () => {
     expect(getRowOrder()[0]).toContain('Bogle 3-Fund');
     expect(getRowOrder()[3]).toContain('Unknown Fee Fund');
   });
+
+  it('supports defaultView="all" and renders "See all metrics →" when onOpenAllMetrics is provided in compact mode', async () => {
+    const user = userEvent.setup();
+    const onOpenAllMetrics = vi.fn();
+
+    const { unmount } = render(
+      <MetricsTable
+        data={makeView()}
+        hidden={{}}
+        selectedKey="RAZOR_SHARPE"
+        onSelect={vi.fn()}
+        defaultView="compact"
+        onOpenAllMetrics={onOpenAllMetrics}
+      />
+    );
+
+    const linkBtn = screen.getByRole('button', { name: /see all metrics/i });
+    await user.click(linkBtn);
+    expect(onOpenAllMetrics).toHaveBeenCalledTimes(1);
+    unmount();
+
+    render(
+      <MetricsTable
+        data={makeView()}
+        hidden={{}}
+        selectedKey="RAZOR_SHARPE"
+        onSelect={vi.fn()}
+        defaultView="all"
+        onOpenAllMetrics={onOpenAllMetrics}
+      />
+    );
+    expect(screen.getByRole('button', { name: /^all metrics$/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.queryByRole('button', { name: /see all metrics/i })).not.toBeInTheDocument();
+  });
 });

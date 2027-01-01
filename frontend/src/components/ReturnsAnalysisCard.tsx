@@ -23,15 +23,17 @@ import {
 } from '../lib/view/returnsAnalysis';
 import type { CommonBacktestView } from '../types';
 import { formatCurrency, formatPct, resolveEntryColors } from '../utils';
+import { AnnualReturnsChartContent } from './AnnualReturnsChart';
 
 interface ReturnsAnalysisCardProps {
   data: CommonBacktestView;
   hidden: Record<string, boolean>;
   selectedKey: string;
   className?: string;
+  defaultExpanded?: boolean;
 }
 
-type AnalysisMode = 'table' | 'quilt' | 'monthly' | 'distribution';
+type AnalysisMode = 'bar' | 'table' | 'quilt' | 'monthly' | 'distribution';
 
 const MONTH_LABELS = [
   'Jan',
@@ -191,9 +193,10 @@ export function ReturnsAnalysisCard({
   hidden,
   selectedKey,
   className = '',
+  defaultExpanded = false,
 }: ReturnsAnalysisCardProps) {
-  const [expanded, setExpanded] = useState(false);
-  const [mode, setMode] = useState<AnalysisMode>('table');
+  const [expanded, setExpanded] = useState(defaultExpanded);
+  const [mode, setMode] = useState<AnalysisMode>('bar');
   const [frequency, setFrequency] = useState<DistributionFrequency>('monthly');
 
   const visibleEntries = useMemo(
@@ -262,7 +265,7 @@ export function ReturnsAnalysisCard({
             Returns Analysis
           </h3>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            Annual returns table, ranking quilt, monthly grid, and return distribution
+            Calendar-year bar chart, annual table, ranking quilt, monthly grid, and distribution
           </p>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-300">
@@ -299,6 +302,7 @@ export function ReturnsAnalysisCard({
                 >
                   {(
                     [
+                      { id: 'bar', label: 'Bar Chart' },
                       { id: 'table', label: 'Annual Table' },
                       { id: 'quilt', label: 'Returns Quilt' },
                       { id: 'monthly', label: 'Monthly Grid' },
@@ -379,6 +383,8 @@ export function ReturnsAnalysisCard({
                   </div>
                 )}
               </div>
+
+              {mode === 'bar' && <AnnualReturnsChartContent data={data} hidden={hidden} />}
 
               {mode === 'table' &&
                 (tableRows.length === 0 ? (

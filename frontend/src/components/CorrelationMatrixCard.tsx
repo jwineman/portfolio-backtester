@@ -11,6 +11,7 @@ interface CorrelationMatrixCardProps {
   data: CommonBacktestView;
   hidden: Record<string, boolean>;
   className?: string;
+  defaultExpanded?: boolean;
 }
 
 type MatrixMode = 'correlation' | 'beta';
@@ -78,8 +79,9 @@ export function CorrelationMatrixCard({
   data,
   hidden,
   className = '',
+  defaultExpanded = false,
 }: CorrelationMatrixCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [mode, setMode] = useState<MatrixMode>('correlation');
   const [frequency, setFrequency] = useState<ReturnFrequency>('monthly');
 

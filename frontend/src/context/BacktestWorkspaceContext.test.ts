@@ -6,7 +6,7 @@ import { workspaceUiReducer, type WorkspaceUiState } from './BacktestWorkspaceCo
 function makeBaseState(overrides: Partial<WorkspaceUiState> = {}): WorkspaceUiState {
   return {
     activePage: 'backtest',
-    backtestTab: 'chart',
+    backtestTab: 'overview',
     config: {
       selectedPortfolioKey: 'port-1',
       strategies: [],
@@ -78,7 +78,7 @@ describe('workspaceUiReducer', () => {
     const next = workspaceUiReducer(state, {
       type: 'SYNC_POPSTATE',
       activePage: 'backtest',
-      backtestTab: 'data',
+      backtestTab: 'risk',
       hiddenSeries: { 'bt-url': false, SPY: false, VT: true },
       selectedStrategyKey: 'bt-url',
       selectedPortfolioKey: 'port-url',
@@ -90,7 +90,7 @@ describe('workspaceUiReducer', () => {
       strategyFilter: 'Drift Band ±3%',
     });
 
-    expect(next.backtestTab).toBe('data');
+    expect(next.backtestTab).toBe('risk');
     expect(next.activeBacktestKey).toBeNull();
     expect(next.hiddenSeries).toEqual({ 'bt-url': false, SPY: false, VT: true });
     expect(next.selectedStrategyKey).toBe('bt-url');
@@ -110,7 +110,7 @@ describe('workspaceUiReducer', () => {
     const cleared = workspaceUiReducer(next, {
       type: 'SYNC_POPSTATE',
       activePage: 'backtest',
-      backtestTab: 'chart',
+      backtestTab: 'overview',
       hiddenSeries: { VT: false },
       selectedStrategyKey: null,
       selectedPortfolioKey: 'port-url',

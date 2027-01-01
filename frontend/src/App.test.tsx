@@ -310,13 +310,13 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
         within(toggleGroup).getByRole('button', { name: 'Saved Cash Cushion' })
       ).toHaveAttribute('aria-pressed', 'true');
     });
-    // Switch to Data tab to inspect Saved Cash Cushion in Performance vs. Benchmarks
-    await user.click(screen.getByRole('tab', { name: /^data$/i }));
+    // Switch to Risk tab to inspect Saved Cash Cushion in full Performance vs. Benchmarks
+    await user.click(screen.getByRole('tab', { name: /^risk$/i }));
     const metricsTable = screen.getByRole('table', { name: /performance vs\. benchmarks/i });
     expect(within(metricsTable).getByText('Saved Cash Cushion')).toBeInTheDocument();
 
-    // Switch back to Chart tab to remove Saved Cash Cushion from the chart pills
-    await user.click(screen.getByRole('tab', { name: /^chart$/i }));
+    // Switch back to Overview tab to remove Saved Cash Cushion from the hoisted chart pills
+    await user.click(screen.getByRole('tab', { name: /^overview$/i }));
     const chartToggleGroup = await screen.findByRole('group', { name: /chart series toggles/i });
     await user.click(
       within(chartToggleGroup).getByRole('button', { name: /remove saved cash cushion/i })
@@ -494,7 +494,7 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
       expect(rebalanceSection).not.toHaveTextContent('Bogle 3-Fund');
     });
 
-    await user.click(screen.getByRole('tab', { name: /^data$/i }));
+    await user.click(screen.getByRole('tab', { name: /^risk$/i }));
     const metricsTable = screen.getByRole('table', { name: /performance vs\. benchmarks/i });
     const firstRowLabel =
       within(metricsTable)
@@ -545,7 +545,7 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
       expect(parsed.startDate).toBe('2023-01-04');
       expect(screen.getByLabelText(/chart start date/i)).toHaveTextContent('2023-01-04');
     });
-    await user.click(screen.getByRole('tab', { name: /^data$/i }));
+    await user.click(screen.getByRole('tab', { name: /^risk$/i }));
     expect(screen.getByText(/2023-01-04 to 2024-01-04/)).toBeInTheDocument();
   });
 
@@ -1275,17 +1275,23 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
     await user.click(screen.getByRole('button', { name: /^create backtest$/i }));
     await user.click(screen.getByRole('button', { name: /^test$/i }));
 
-    // Backtest view defaults to the "Chart" tab, rendered inside the Growth of $10,000 section
+    // Backtest view defaults to the "Overview" tab, rendered inside the main workspace section
     const growthSection = document.getElementById('growth-chart-section');
     expect(growthSection).not.toBeNull();
     const tablist = within(growthSection!).getByRole('tablist', { name: /backtest view/i });
-    const chartTab = within(tablist).getByRole('tab', { name: /^chart$/i });
-    const dataTab = within(tablist).getByRole('tab', { name: /^data$/i });
-    expect(chartTab).toHaveAttribute('aria-selected', 'true');
-    expect(dataTab).toHaveAttribute('aria-selected', 'false');
+    const overviewTab = within(tablist).getByRole('tab', { name: /^overview$/i });
+    const returnsTab = within(tablist).getByRole('tab', { name: /^returns$/i });
+    const riskTab = within(tablist).getByRole('tab', { name: /^risk$/i });
+    const toolsTab = within(tablist).getByRole('tab', { name: /^tools$/i });
+    const planningTab = within(tablist).getByRole('tab', { name: /^planning$/i });
+    expect(overviewTab).toHaveAttribute('aria-selected', 'true');
+    expect(returnsTab).toHaveAttribute('aria-selected', 'false');
+    expect(riskTab).toHaveAttribute('aria-selected', 'false');
+    expect(toolsTab).toHaveAttribute('aria-selected', 'false');
+    expect(planningTab).toHaveAttribute('aria-selected', 'false');
 
-    // 4 KPI boxes sit inside the Chart/Data section, below the selector/toggle and above Growth of $10,000
-    const kpiOnChart = within(growthSection!).getByText('Dividend Yield');
+    // 4 KPI boxes sit inside the Overview panel, below the tab bar and above Growth of $10,000
+    const kpiOnChart = within(growthSection!).getAllByText('Dividend Yield')[0];
     const growthHeading = within(growthSection!).getByRole('heading', {
       name: /growth of \$10,000/i,
     });
@@ -1329,10 +1335,14 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
     expect(
       growthSection!.compareDocumentPosition(logSection) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();
-    // Data tab content is not shown while on Chart tab
+    // Overview tab shows compact Performance vs. Benchmarks (Tax Estimate lives on Tools tab)
     expect(
-      screen.queryByRole('heading', { name: /performance vs\. benchmarks/i })
-    ).not.toBeInTheDocument();
+      screen.getByRole('heading', { name: /performance vs\. benchmarks/i })
+    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^compact$/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
     expect(screen.queryByRole('region', { name: /tax estimate/i })).not.toBeInTheDocument();
 
     // Strategy filter starts on All by default so both events are visible immediately
@@ -1378,53 +1388,83 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
     await user.click(within(growthSection!).getByRole('button', { name: /clear strategy overlay/i }));
     expect(within(logSection).getByText('2024-01-04')).toBeInTheDocument();
 
-    // Switching to "Data" tab keeps the same tab bar mounted and shows: 4 KPI boxes -> Performance vs. Benchmarks -> Tax Estimate
-    await user.click(dataTab);
-    expect(dataTab).toHaveAttribute('aria-selected', 'true');
+    // Overview includes compact MetricsTable with "See all metrics →" navigating to Risk
+    await user.click(within(growthSection!).getByRole('button', { name: /see all metrics/i }));
+    expect(riskTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.queryByRole('heading', { name: /growth of \$10,000/i })).not.toBeInTheDocument();
-    const kpiHeading = screen.getAllByText('Dividend Yield')[0];
-    const metricsHeading = screen.getByRole('heading', { name: /performance vs\. benchmarks/i });
-    const taxSection = screen.getByRole('region', { name: /tax estimate/i });
-    expect(
-      kpiHeading.compareDocumentPosition(metricsHeading) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    expect(
-      metricsHeading.compareDocumentPosition(taxSection) & Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
+    expect(screen.getByRole('heading', { name: /performance vs\. benchmarks/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^all metrics$/i })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+
+    // Switching to "Tools" tab displays Tax Estimate alongside on-demand tools
+    await user.click(toolsTab);
+    expect(toolsTab).toHaveAttribute('aria-selected', 'true');
+    expect(await screen.findByRole('region', { name: /tax estimate/i })).toBeInTheDocument();
   });
 
-  it('links Chart and Data tabs to /backtest/chart and /backtest/data on direct load, tab click, and popstate', async () => {
+  it('links the 5 task-based tabs and maps legacy /backtest/data to Risk on direct load, click, and popstate', async () => {
     const user = userEvent.setup();
     window.history.replaceState(null, '', '/backtest/data?data=VT,SPY');
 
     render(<App />);
 
-    // Direct load to /backtest/data opens directly on the Data tab
-    const dataTab = await screen.findByRole('tab', { name: /^data$/i });
-    const chartTab = screen.getByRole('tab', { name: /^chart$/i });
-    expect(dataTab).toHaveAttribute('aria-selected', 'true');
-    expect(chartTab).toHaveAttribute('href', expect.stringMatching(/^\/backtest\/chart(\?|$)/));
-    expect(dataTab).toHaveAttribute('href', expect.stringMatching(/^\/backtest\/data(\?|$)/));
+    // Direct load to legacy /backtest/data maps cleanly onto the Risk tab
+    const overviewTab = await screen.findByRole('tab', { name: /^overview$/i });
+    const returnsTab = screen.getByRole('tab', { name: /^returns$/i });
+    const riskTab = screen.getByRole('tab', { name: /^risk$/i });
+    const toolsTab = screen.getByRole('tab', { name: /^tools$/i });
+    const planningTab = screen.getByRole('tab', { name: /^planning$/i });
+
+    expect(riskTab).toHaveAttribute('aria-selected', 'true');
+    expect(overviewTab).toHaveAttribute('href', expect.stringMatching(/^\/backtest\/chart(\?|$)/));
+    expect(returnsTab).toHaveAttribute('href', expect.stringMatching(/^\/backtest\/returns(\?|$)/));
+    expect(riskTab).toHaveAttribute('href', expect.stringMatching(/^\/backtest\/risk(\?|$)/));
+    expect(toolsTab).toHaveAttribute('href', expect.stringMatching(/^\/backtest\/tools(\?|$)/));
+    expect(planningTab).toHaveAttribute('href', expect.stringMatching(/^\/backtest\/planning(\?|$)/));
     expect(
       screen.getByRole('heading', { name: /performance vs\. benchmarks/i })
     ).toBeInTheDocument();
 
-    // Clicking Chart tab updates URL to /backtest/chart while keeping query params
-    await user.click(chartTab);
+    // Clicking Overview tab updates URL to /backtest/chart while keeping query params
+    await user.click(overviewTab);
     expect(window.location.pathname).toBe('/backtest/chart');
-    expect(chartTab).toHaveAttribute('aria-selected', 'true');
+    expect(overviewTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('heading', { name: /growth of \$10,000/i })).toBeInTheDocument();
 
-    // Clicking Data tab updates URL back to /backtest/data
-    await user.click(dataTab);
-    expect(window.location.pathname).toBe('/backtest/data');
-    expect(dataTab).toHaveAttribute('aria-selected', 'true');
+    // Clicking Returns opens expanded Returns Analysis on Bar Chart tab
+    await user.click(returnsTab);
+    expect(window.location.pathname).toBe('/backtest/returns');
+    expect(returnsTab).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('button', { name: /returns analysis/i })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(screen.getByRole('tab', { name: /bar chart/i })).toHaveAttribute('aria-selected', 'true');
+
+    // Clicking Planning opens expanded Stress Tests and Retirement Stats
+    await user.click(planningTab);
+    expect(window.location.pathname).toBe('/backtest/planning');
+    expect(screen.getByRole('button', { name: /stress tests/i })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+    expect(screen.getByRole('button', { name: /withdrawal & retirement stats/i })).toHaveAttribute(
+      'aria-expanded',
+      'true'
+    );
+
+    // Clicking Risk tab updates URL to /backtest/risk
+    await user.click(riskTab);
+    expect(window.location.pathname).toBe('/backtest/risk');
+    expect(riskTab).toHaveAttribute('aria-selected', 'true');
 
     // Browser Back/Forward (popstate) syncs the active tab with the pathname
     window.history.replaceState(null, '', `/backtest/chart${window.location.search}`);
     window.dispatchEvent(new PopStateEvent('popstate'));
     await waitFor(() => {
-      expect(chartTab).toHaveAttribute('aria-selected', 'true');
+      expect(overviewTab).toHaveAttribute('aria-selected', 'true');
     });
   });
 
@@ -1544,13 +1584,16 @@ describe('App navigation, portfolios, strategies, and chart workflows', () => {
     expect(logSection).toHaveTextContent('Beta Drift');
     expect(logSection).toHaveTextContent('2024-01-03');
 
-    await user.click(screen.getByRole('tab', { name: /^data$/i }));
+    // Beta Drift KPI heading is synced on Overview; switch to Tools tab to inspect Tax Estimate
     expect(screen.getByRole('heading', { name: 'Beta Drift' })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: /^tools$/i }));
     // Beta Drift FIFO tax: 2000 LT * 15% = $300
-    expect(screen.getByRole('region', { name: /tax estimate/i })).toHaveTextContent('Est. Tax: $300');
+    expect(await screen.findByRole('region', { name: /tax estimate/i })).toHaveTextContent(
+      'Est. Tax: $300'
+    );
 
-    // Switch back to Chart: disabling then re-enabling Alpha Trend on the graph makes Alpha Trend the selected backtest
-    await user.click(screen.getByRole('tab', { name: /^chart$/i }));
+    // Switch back to Overview: disabling then re-enabling Alpha Trend on the graph makes Alpha Trend the selected backtest
+    await user.click(screen.getByRole('tab', { name: /^overview$/i }));
     const toggleGroup = await screen.findByRole('group', { name: /chart series toggles/i });
     const alphaToggle = within(toggleGroup).getByRole('button', { name: 'Alpha Trend' });
     await user.click(alphaToggle); // hide Alpha Trend (Beta Drift remains selected)

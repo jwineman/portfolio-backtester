@@ -17,7 +17,7 @@ export { isValidTickerSymbol, normalizeTickerSymbol };
 
 export type ChartScale = 'linear' | 'log';
 export type AppPage = 'backtest' | 'portfolios' | 'strategies' | 'price_feeds';
-export type BacktestTab = 'chart' | 'data';
+export type BacktestTab = 'overview' | 'returns' | 'risk' | 'tools' | 'planning';
 
 export function parsePageFromPathname(pathname: string): AppPage {
   const normalized = pathname.replace(/\/+$/, '').toLowerCase();
@@ -42,11 +42,34 @@ export function pathForPage(page: AppPage): string {
 
 export function parseBacktestTabFromPathname(pathname: string): BacktestTab {
   const normalized = pathname.replace(/\/+$/, '').toLowerCase();
-  return normalized === '/backtest/data' ? 'data' : 'chart';
+  switch (normalized) {
+    case '/backtest/returns':
+      return 'returns';
+    case '/backtest/risk':
+    case '/backtest/data':
+      return 'risk';
+    case '/backtest/tools':
+      return 'tools';
+    case '/backtest/planning':
+      return 'planning';
+    default:
+      return 'overview';
+  }
 }
 
 export function pathForBacktestTab(tab: BacktestTab): string {
-  return tab === 'data' ? '/backtest/data' : '/backtest/chart';
+  switch (tab) {
+    case 'returns':
+      return '/backtest/returns';
+    case 'risk':
+      return '/backtest/risk';
+    case 'tools':
+      return '/backtest/tools';
+    case 'planning':
+      return '/backtest/planning';
+    case 'overview':
+      return '/backtest/chart';
+  }
 }
 
 export const GRAPH_BENCHMARK_SERIES = [

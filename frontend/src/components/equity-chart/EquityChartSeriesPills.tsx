@@ -1,19 +1,30 @@
 import { X } from 'lucide-react';
-import { useEquityChart } from './EquityChartContext';
+import { useEquityChart, type SeriesMetaItem } from './EquityChartContext';
 
-export function EquityChartSeriesPills() {
-  const { state, actions } = useEquityChart();
-  const { seriesMeta, hidden } = state;
+interface SeriesPillsBarProps {
+  seriesMeta: readonly SeriesMetaItem[];
+  hidden: Record<string, boolean>;
+  onToggleSeries: (key: string) => void;
+  onRemoveBacktest?: (key: string) => void;
+  className?: string;
+}
 
+export function SeriesPillsBar({
+  seriesMeta,
+  hidden,
+  onToggleSeries,
+  onRemoveBacktest,
+  className = 'mt-3',
+}: SeriesPillsBarProps) {
   return (
     <div
       role="group"
       aria-label="Chart series toggles"
-      className="mt-3 flex flex-wrap gap-2"
+      className={`${className} flex flex-wrap gap-2`.trim()}
     >
       {seriesMeta.map((s) => {
         const isHidden = Boolean(hidden[s.key]);
-        if (s.isCustomBacktest && actions.onRemoveBacktest) {
+        if (s.isCustomBacktest && onRemoveBacktest) {
           return (
             <div
               key={s.key}
@@ -26,7 +37,7 @@ export function EquityChartSeriesPills() {
               <button
                 type="button"
                 aria-pressed={!isHidden}
-                onClick={() => actions.onToggleSeries(s.key)}
+                onClick={() => onToggleSeries(s.key)}
                 className={`inline-flex min-w-0 items-center gap-1.5 py-1 pr-1.5 pl-2.5 ${
                   isHidden ? 'line-through' : ''
                 }`}
@@ -39,7 +50,7 @@ export function EquityChartSeriesPills() {
               </button>
               <button
                 type="button"
-                onClick={() => actions.onRemoveBacktest?.(s.key)}
+                onClick={() => onRemoveBacktest(s.key)}
                 aria-label={`Remove ${s.label}`}
                 title={`Remove backtest ${s.label}`}
                 className="mr-1 flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-slate-500 transition hover:bg-rose-500/20 hover:text-rose-300"
@@ -55,7 +66,7 @@ export function EquityChartSeriesPills() {
             key={s.key}
             type="button"
             aria-pressed={!isHidden}
-            onClick={() => actions.onToggleSeries(s.key)}
+            onClick={() => onToggleSeries(s.key)}
             className={`inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 font-mono text-xs transition ${
               isHidden
                 ? 'border-slate-800 bg-slate-950/40 text-slate-600 line-through'
@@ -71,5 +82,17 @@ export function EquityChartSeriesPills() {
         );
       })}
     </div>
+  );
+}
+
+export function EquityChartSeriesPills() {
+  const { state, actions } = useEquityChart();
+  return (
+    <SeriesPillsBar
+      seriesMeta={state.seriesMeta}
+      hidden={state.hidden}
+      onToggleSeries={actions.onToggleSeries}
+      onRemoveBacktest={actions.onRemoveBacktest}
+    />
   );
 }

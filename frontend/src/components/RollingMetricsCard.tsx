@@ -26,6 +26,7 @@ interface RollingMetricsCardProps {
   hidden: Record<string, boolean>;
   benchmarkTicker?: string | null;
   className?: string;
+  defaultExpanded?: boolean;
 }
 
 interface MetricOption {
@@ -157,8 +158,9 @@ export function RollingMetricsCard({
   hidden,
   benchmarkTicker = null,
   className = '',
+  defaultExpanded = false,
 }: RollingMetricsCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [metric, setMetric] = useState<RollingMetricKey>('cagr');
   const [windowMonths, setWindowMonths] = useState<RollingWindowMonths>(36);
   const [summaryTicker, setSummaryTicker] = useState<string | null>(null);

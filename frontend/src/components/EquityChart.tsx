@@ -14,12 +14,24 @@ import { EquityChartToolbar } from './equity-chart/EquityChartToolbar';
 
 export type { ChartDateRangeValue, ChartStrategyFilter, DcaChartMode, EquityChartProps };
 
-function EquityChartBase({ children, ...props }: EquityChartProps) {
+interface EquityChartBaseProps extends EquityChartProps {
+  hideSeriesPills?: boolean;
+  hideDateRangeBar?: boolean;
+  hideInflationToggle?: boolean;
+}
+
+function EquityChartBase({
+  children,
+  hideSeriesPills = false,
+  hideDateRangeBar = false,
+  hideInflationToggle = false,
+  ...props
+}: EquityChartBaseProps) {
   return (
     <EquityChartRoot {...props}>
-      <EquityChartToolbar />
-      <EquityChartSeriesPills />
-      <EquityChartDateRangeBar />
+      <EquityChartToolbar hideInflationToggle={hideInflationToggle} />
+      {!hideSeriesPills && <EquityChartSeriesPills />}
+      {!hideDateRangeBar && <EquityChartDateRangeBar />}
       <EquityChartOverlayBar />
       <EquityChartCanvas />
       {children}

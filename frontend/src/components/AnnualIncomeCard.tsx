@@ -21,6 +21,7 @@ interface AnnualIncomeCardProps {
   hidden: Record<string, boolean>;
   selectedKey: string;
   className?: string;
+  defaultExpanded?: boolean;
 }
 
 const UTC_SHORT_DATE = new Intl.DateTimeFormat('en-US', {
@@ -130,8 +131,9 @@ export function AnnualIncomeCard({
   hidden,
   selectedKey,
   className = '',
+  defaultExpanded = false,
 }: AnnualIncomeCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
 
   const visibleEntries = useMemo(

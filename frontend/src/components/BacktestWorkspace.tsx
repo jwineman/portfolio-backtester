@@ -1,7 +1,15 @@
-import { AlertCircle, BarChart3, ChevronDown, TrendingUp } from 'lucide-react';
+import {
+  AlertCircle,
+  CalendarClock,
+  ChevronDown,
+  LayoutDashboard,
+  ShieldAlert,
+  TrendingUp,
+  Wrench,
+} from 'lucide-react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useBacktestWorkspace } from '../context/BacktestWorkspaceContext';
-import { pathForBacktestTab } from '../lib/chartUrlState';
+import { pathForBacktestTab, type BacktestTab } from '../lib/chartUrlState';
 import {
   buildDailyCpiInterpolator,
   computeCumulativeInflation,
@@ -11,9 +19,9 @@ import {
   type CpiLoadStatus,
   type InflationMode,
 } from '../lib/view/inflation';
+import { resolveEntryColors } from '../utils';
 import { AppLink } from './AppLink';
 import { AnnualIncomeCard } from './AnnualIncomeCard';
-import { AnnualReturnsChart } from './AnnualReturnsChart';
 import { AssetAttributionCard } from './AssetAttributionCard';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
 import { CandidateScreenerCard } from './CandidateScreenerCard';
@@ -21,6 +29,9 @@ import { CorrelationMatrixCard } from './CorrelationMatrixCard';
 import { DrawdownChart } from './DrawdownChart';
 import { DrawdownEpisodesCard } from './DrawdownEpisodesCard';
 import { EquityChart } from './EquityChart';
+import { DateRangeBarControl } from './equity-chart/EquityChartDateRangeBar';
+import { SeriesPillsBar } from './equity-chart/EquityChartSeriesPills';
+import { InflationModeToggle } from './equity-chart/EquityChartToolbar';
 import { ExportBacktestMenu } from './ExportBacktestMenu';
 import { FactorRegressionCard } from './FactorRegressionCard';
 import { MetricsTable } from './MetricsTable';
@@ -46,6 +57,18 @@ function SectionLoadingFallback() {
     </div>
   );
 }
+
+const BACKTEST_TABS: ReadonlyArray<{
+  id: BacktestTab;
+  label: string;
+  Icon: typeof LayoutDashboard;
+}> = [
+  { id: 'overview', label: 'Overview', Icon: LayoutDashboard },
+  { id: 'returns', label: 'Returns', Icon: TrendingUp },
+  { id: 'risk', label: 'Risk', Icon: ShieldAlert },
+  { id: 'tools', label: 'Tools', Icon: Wrench },
+  { id: 'planning', label: 'Planning', Icon: CalendarClock },
+];
 
 export function BacktestWorkspace() {
   const { state, actions } = useBacktestWorkspace();
@@ -176,6 +199,24 @@ export function BacktestWorkspace() {
     return computeCumulativeInflation(interp, effectiveView.start_date, effectiveView.end_date);
   }, [inflationMode, cpiData, effectiveView]);
 
+  const hoistedSeriesMeta = useMemo(() => {
+    const view = effectiveView ?? commonView;
+    if (!view) return [];
+    const entryColors = resolveEntryColors(view.entries);
+    return view.entries.map((entry) => ({
+      key: entry.ticker,
+      label: entry.label,
+      color: entryColors.get(entry.ticker) ?? '#94a3b8',
+      isCustomBacktest: entry.kind === 'backtest',
+    }));
+  }, [effectiveView, commonView]);
+
+  const activeData = effectiveChartView ?? effectiveView ?? commonView;
+  const limiterSeriesKey = windowStripMeta.chartStartLimiter?.seriesKey;
+  const handleHideLimitingSeries = limiterSeriesKey
+    ? () => actions.handleToggleChartSeries(limiterSeriesKey)
+    : undefined;
+
   return (
     <>
       <PortfolioBuilder
@@ -230,150 +271,185 @@ export function BacktestWorkspace() {
           </div>
         )}
 
-        {commonView && (
+        {commonView && activeData && (
           <>
             <div
               id="growth-chart-section"
               className="scroll-mt-20 rounded-2xl border border-slate-800/90 bg-slate-900/75 p-5 shadow-xl shadow-black/30"
             >
-              <div className="mb-5 grid grid-cols-1 items-center gap-3 border-b border-slate-800/80 pb-4 md:grid-cols-[1fr_auto_1fr]">
-                <div className="flex w-full items-center justify-center md:justify-start">
-                  {visibleStrategyOptions.length > 0 && selectedStrategy && (
-                    <div className="flex w-full max-w-xs items-center gap-2">
-                      <label
-                        htmlFor="active-backtest-select"
-                        className="shrink-0 text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
-                      >
-                        Backtest
-                      </label>
-                      <div className="relative min-w-0 flex-1">
-                        <select
-                          id="active-backtest-select"
-                          aria-label="Selected backtest"
-                          value={selectedStrategy.key}
-                          onChange={(e) => actions.handleSelectStrategyKey(e.target.value)}
-                          className="w-full appearance-none truncate rounded-xl border border-slate-700/80 bg-slate-950/90 py-1.5 pr-8 pl-3 font-mono text-xs font-semibold text-slate-100 transition hover:border-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+              {/* Shared controls hoisted above the 5-tab bar */}
+              <div className="space-y-3 border-b border-slate-800/80 pb-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    {visibleStrategyOptions.length > 0 && selectedStrategy && (
+                      <div className="flex w-full max-w-xs items-center gap-2">
+                        <label
+                          htmlFor="active-backtest-select"
+                          className="shrink-0 text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
                         >
-                          {(() => {
-                            const visibleBacktests = visibleStrategyOptions.filter((opt) =>
-                              backtestKeys.has(opt.key)
-                            );
-                            const visibleBenchmarks = visibleStrategyOptions.filter(
-                              (opt) => !backtestKeys.has(opt.key)
-                            );
-                            if (visibleBacktests.length > 0 && visibleBenchmarks.length > 0) {
-                              return (
-                                <>
-                                  <optgroup label="Backtests">
-                                    {visibleBacktests.map((opt) => (
-                                      <option key={opt.key} value={opt.key}>
-                                        {opt.label}
-                                      </option>
-                                    ))}
-                                  </optgroup>
-                                  <optgroup label="Benchmarks">
-                                    {visibleBenchmarks.map((opt) => (
-                                      <option key={opt.key} value={opt.key}>
-                                        {opt.label}
-                                      </option>
-                                    ))}
-                                  </optgroup>
-                                </>
+                          Backtest
+                        </label>
+                        <div className="relative min-w-0 flex-1">
+                          <select
+                            id="active-backtest-select"
+                            aria-label="Selected backtest"
+                            value={selectedStrategy.key}
+                            onChange={(e) => actions.handleSelectStrategyKey(e.target.value)}
+                            className="w-full appearance-none truncate rounded-xl border border-slate-700/80 bg-slate-950/90 py-1.5 pr-8 pl-3 font-mono text-xs font-semibold text-slate-100 transition hover:border-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                          >
+                            {(() => {
+                              const visibleBacktests = visibleStrategyOptions.filter((opt) =>
+                                backtestKeys.has(opt.key)
                               );
-                            }
-                            return visibleStrategyOptions.map((opt) => (
-                              <option key={opt.key} value={opt.key}>
-                                {opt.label}
-                              </option>
-                            ));
-                          })()}
-                        </select>
-                        <ChevronDown
-                          className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
-                          aria-hidden="true"
-                        />
+                              const visibleBenchmarks = visibleStrategyOptions.filter(
+                                (opt) => !backtestKeys.has(opt.key)
+                              );
+                              if (visibleBacktests.length > 0 && visibleBenchmarks.length > 0) {
+                                return (
+                                  <>
+                                    <optgroup label="Backtests">
+                                      {visibleBacktests.map((opt) => (
+                                        <option key={opt.key} value={opt.key}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                    <optgroup label="Benchmarks">
+                                      {visibleBenchmarks.map((opt) => (
+                                        <option key={opt.key} value={opt.key}>
+                                          {opt.label}
+                                        </option>
+                                      ))}
+                                    </optgroup>
+                                  </>
+                                );
+                              }
+                              return visibleStrategyOptions.map((opt) => (
+                                <option key={opt.key} value={opt.key}>
+                                  {opt.label}
+                                </option>
+                              ));
+                            })()}
+                          </select>
+                          <ChevronDown
+                            className="pointer-events-none absolute top-1/2 right-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400"
+                            aria-hidden="true"
+                          />
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <InflationModeToggle
+                      inflationMode={inflationMode}
+                      cpiStatus={cpiStatus}
+                      onChangeInflationMode={handleChangeInflationMode}
+                    />
+                    <ExportBacktestMenu
+                      data={effectiveView ?? commonView}
+                      hidden={hiddenSeries}
+                      benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                      isMoneyWeighted={
+                        dcaChartMode === 'dollar' &&
+                        Boolean(effectiveView?.dca_summary ?? activeDcaSummary)
+                      }
+                      rebalancePortfolio={selectedRebalancePortfolio}
+                      priceFeedOverrides={priceFeedOverrides}
+                    />
+                  </div>
                 </div>
 
+                <SeriesPillsBar
+                  className="mt-0"
+                  seriesMeta={hoistedSeriesMeta}
+                  hidden={hiddenSeries}
+                  onToggleSeries={actions.handleToggleChartSeries}
+                  onRemoveBacktest={actions.handleRemoveBacktest}
+                />
+
+                <DateRangeBarControl
+                  className="mt-0"
+                  startDate={(effectiveView ?? commonView).start_date}
+                  endDate={(effectiveView ?? commonView).end_date}
+                  tradingDays={(effectiveView ?? commonView).series.length}
+                  years={(effectiveView ?? commonView).years}
+                  dateRange={chartDateRange}
+                  availableDateBounds={availableDateBounds}
+                  onChangeDateRange={actions.setChartDateRange}
+                />
+
+                <BacktestWindowStrip
+                  className="mt-0"
+                  startDate={commonView.start_date}
+                  endDate={commonView.end_date}
+                  years={commonView.years}
+                  avgRfPct={activeAvgRfPct ?? commonView.risk_free_rate_pct}
+                  historicalRfUsed={windowStripMeta.historicalRfUsed}
+                  limitingTicker={windowStripMeta.limitingTicker}
+                  focusedPortfolioLabel={windowStripMeta.focusedPortfolioLabel}
+                  chartStartLimiter={windowStripMeta.chartStartLimiter}
+                  onHideLimitingSeries={handleHideLimitingSeries}
+                  tickerCoverage={windowStripMeta.tickerCoverage}
+                />
+              </div>
+
+              {/* 5 task-based tabs */}
+              <div className="my-5 flex justify-center">
                 <div
                   role="tablist"
                   aria-label="Backtest view"
-                  className="grid w-full max-w-sm grid-cols-2 gap-1.5 justify-self-center rounded-2xl border border-slate-700/80 bg-slate-950/90 p-1.5 shadow-inner shadow-black/40 md:min-w-[260px]"
+                  className="grid w-full max-w-2xl grid-cols-5 gap-1 rounded-2xl border border-slate-700/80 bg-slate-950/90 p-1.5 shadow-inner shadow-black/40"
                 >
-                  <AppLink
-                    href={`${pathForBacktestTab('chart')}${currentSearch}`}
-                    role="tab"
-                    id="backtest-tab-chart"
-                    aria-selected={backtestTab === 'chart'}
-                    aria-controls="backtest-panel-chart"
-                    onNavigate={() => actions.navigateToBacktestTab('chart')}
-                    className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition ${
-                      backtestTab === 'chart'
-                        ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25'
-                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                    }`}
-                  >
-                    <TrendingUp className="h-4 w-4" aria-hidden="true" />
-                    Chart
-                  </AppLink>
-                  <AppLink
-                    href={`${pathForBacktestTab('data')}${currentSearch}`}
-                    role="tab"
-                    id="backtest-tab-data"
-                    aria-selected={backtestTab === 'data'}
-                    aria-controls="backtest-panel-data"
-                    onNavigate={() => actions.navigateToBacktestTab('data')}
-                    className={`inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-sm font-semibold transition ${
-                      backtestTab === 'data'
-                        ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25'
-                        : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
-                    }`}
-                  >
-                    <BarChart3 className="h-4 w-4" aria-hidden="true" />
-                    Data
-                  </AppLink>
-                </div>
-
-                <div className="flex w-full items-center justify-center md:justify-end">
-                  <ExportBacktestMenu
-                    data={effectiveView ?? commonView}
-                    hidden={hiddenSeries}
-                    benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
-                    isMoneyWeighted={
-                      dcaChartMode === 'dollar' &&
-                      Boolean(effectiveView?.dca_summary ?? activeDcaSummary)
-                    }
-                    rebalancePortfolio={selectedRebalancePortfolio}
-                    priceFeedOverrides={priceFeedOverrides}
-                  />
+                  {BACKTEST_TABS.map(({ id, label, Icon }) => {
+                    const isActive = backtestTab === id;
+                    return (
+                      <AppLink
+                        key={id}
+                        href={`${pathForBacktestTab(id)}${currentSearch}`}
+                        role="tab"
+                        id={`backtest-tab-${id}`}
+                        aria-selected={isActive}
+                        aria-controls={`backtest-panel-${id}`}
+                        onNavigate={() => actions.navigateToBacktestTab(id)}
+                        className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl px-2 py-2 text-xs font-semibold whitespace-nowrap transition sm:px-3 sm:text-sm ${
+                          isActive
+                            ? 'bg-emerald-500 text-slate-950 shadow-md shadow-emerald-500/25'
+                            : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
+                        <span>{label}</span>
+                      </AppLink>
+                    );
+                  })}
                 </div>
               </div>
 
-              {effectiveSelectedStrategy && (
-                <div className="mb-5 border-b border-slate-800/80 pb-5">
-                  <StrategyKpiStrip
-                    strategy={effectiveSelectedStrategy}
-                    referenceBenchmark={effectiveRefBenchmark}
-                    referenceLabel={refBenchLabel}
-                    isMoneyWeighted={
-                      dcaChartMode === 'dollar' &&
-                      Boolean(selectedSnapshot?.dca_summary?.money_weighted_metrics)
-                    }
-                  />
-                </div>
-              )}
-
-              {backtestTab === 'chart' ? (
+              {backtestTab === 'overview' && (
                 <div
                   role="tabpanel"
-                  id="backtest-panel-chart"
-                  aria-labelledby="backtest-tab-chart"
+                  id="backtest-panel-overview"
+                  aria-labelledby="backtest-tab-overview"
+                  className="space-y-5"
                 >
+                  {effectiveSelectedStrategy && (
+                    <div className="border-b border-slate-800/80 pb-5">
+                      <StrategyKpiStrip
+                        strategy={effectiveSelectedStrategy}
+                        referenceBenchmark={effectiveRefBenchmark}
+                        referenceLabel={refBenchLabel}
+                        isMoneyWeighted={
+                          dcaChartMode === 'dollar' &&
+                          Boolean(selectedSnapshot?.dca_summary?.money_weighted_metrics)
+                        }
+                      />
+                    </div>
+                  )}
+
                   <EquityChart
                     className=""
-                    data={effectiveChartView ?? effectiveView ?? commonView}
+                    data={activeData}
                     hidden={hiddenSeries}
                     onToggleSeries={actions.handleToggleChartSeries}
                     scale={scale}
@@ -393,6 +469,9 @@ export function BacktestWorkspace() {
                     dateRange={chartDateRange}
                     availableDateBounds={availableDateBounds}
                     onChangeDateRange={actions.setChartDateRange}
+                    hideSeriesPills
+                    hideDateRangeBar
+                    hideInflationToggle
                     strategyFilter={
                       selectedRebalancePortfolio
                         ? {
@@ -448,104 +527,11 @@ export function BacktestWorkspace() {
                       data={effectiveView ?? commonView}
                       hidden={hiddenSeries}
                     />
-                    <DrawdownEpisodesCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
-                    />
-                    <AnnualReturnsChart
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                    />
-                    <ReturnsAnalysisCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
-                    />
-                    <AnnualIncomeCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
-                    />
-                    <CorrelationMatrixCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                    />
-                    <RollingMetricsCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                      benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
-                    />
-                    <AssetAttributionCard
-                      className="mt-3"
-                      data={effectiveView ?? commonView}
-                      allocations={selectedRebalancePortfolio?.allocations ?? []}
-                      priceFeedOverrides={priceFeedOverrides}
-                      benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
-                    />
-                    <CandidateScreenerCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
-                      priceFeedOverrides={priceFeedOverrides}
-                      riskFreeRate={config.riskFreeRate}
-                    />
-                    <RebalanceSensitivityCard
-                      className="mt-3"
-                      backtests={state.backtests}
-                      selectedKey={effectiveSelectedStrategy?.key ?? null}
-                      startDate={chartDateRange.startDate || null}
-                      endDate={chartDateRange.endDate || null}
-                      priceFeedOverrides={priceFeedOverrides}
-                      initialCapital={Number(config.initialCapital) || commonView.initial_capital}
-                      riskFreeRate={config.riskFreeRate}
-                    />
-                    <StressTestsCard
-                      className="mt-3"
-                      data={effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                    />
-                    <RetirementStatsCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
-                    />
-                    <FactorRegressionCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
-                      riskFreeRate={config.riskFreeRate}
-                      priceFeedOverrides={priceFeedOverrides}
-                    />
-                    <MonteCarloCard
-                      className="mt-3"
-                      data={effectiveChartView ?? effectiveView ?? commonView}
-                      hidden={hiddenSeries}
-                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
-                    />
-                    <BacktestWindowStrip
-                      startDate={commonView.start_date}
-                      avgRfPct={activeAvgRfPct ?? commonView.risk_free_rate_pct}
-                      historicalRfUsed={windowStripMeta.historicalRfUsed}
-                      limitingTicker={windowStripMeta.limitingTicker}
-                      focusedPortfolioLabel={windowStripMeta.focusedPortfolioLabel}
-                      chartStartLimiter={windowStripMeta.chartStartLimiter}
-                      tickerCoverage={windowStripMeta.tickerCoverage}
-                    />
                   </EquityChart>
-                </div>
-              ) : (
-                <div role="tabpanel" id="backtest-panel-data" aria-labelledby="backtest-tab-data">
+
                   <MetricsTable
-                    className="-mx-5 -mb-5 overflow-hidden"
+                    key="metrics-overview"
+                    className="overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/60"
                     data={effectiveView ?? commonView}
                     hidden={hiddenSeries}
                     selectedKey={effectiveSelectedStrategy?.key ?? ''}
@@ -555,34 +541,160 @@ export function BacktestWorkspace() {
                       dcaChartMode === 'dollar' &&
                       Boolean(effectiveView?.dca_summary ?? activeDcaSummary)
                     }
+                    defaultView="compact"
+                    onOpenAllMetrics={() => actions.navigateToBacktestTab('risk')}
+                  />
+                </div>
+              )}
+
+              {backtestTab === 'returns' && (
+                <div
+                  role="tabpanel"
+                  id="backtest-panel-returns"
+                  aria-labelledby="backtest-tab-returns"
+                  className="space-y-3"
+                >
+                  <ReturnsAnalysisCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    defaultExpanded
+                  />
+                  <AnnualIncomeCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    defaultExpanded
+                  />
+                  <RollingMetricsCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                    defaultExpanded
+                  />
+                </div>
+              )}
+
+              {backtestTab === 'risk' && (
+                <div
+                  role="tabpanel"
+                  id="backtest-panel-risk"
+                  aria-labelledby="backtest-tab-risk"
+                  className="space-y-3"
+                >
+                  <MetricsTable
+                    key="metrics-risk"
+                    className="overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/60"
+                    data={effectiveView ?? commonView}
+                    hidden={hiddenSeries}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    onSelect={actions.handleSelectStrategyKey}
+                    benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                    isMoneyWeighted={
+                      dcaChartMode === 'dollar' &&
+                      Boolean(effectiveView?.dca_summary ?? activeDcaSummary)
+                    }
+                    defaultView="all"
+                  />
+                  <DrawdownEpisodesCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    defaultExpanded
+                  />
+                  <CorrelationMatrixCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    defaultExpanded
+                  />
+                  <AssetAttributionCard
+                    data={effectiveView ?? commonView}
+                    allocations={selectedRebalancePortfolio?.allocations ?? []}
+                    priceFeedOverrides={priceFeedOverrides}
+                    benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                  />
+                  <FactorRegressionCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    riskFreeRate={config.riskFreeRate}
+                    priceFeedOverrides={priceFeedOverrides}
+                  />
+                </div>
+              )}
+
+              {backtestTab === 'tools' && (
+                <div
+                  role="tabpanel"
+                  id="backtest-panel-tools"
+                  aria-labelledby="backtest-tab-tools"
+                  className="space-y-3"
+                >
+                  <CandidateScreenerCard
+                    data={activeData}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    priceFeedOverrides={priceFeedOverrides}
+                    riskFreeRate={config.riskFreeRate}
+                  />
+                  <RebalanceSensitivityCard
+                    backtests={state.backtests}
+                    selectedKey={effectiveSelectedStrategy?.key ?? null}
+                    startDate={chartDateRange.startDate || null}
+                    endDate={chartDateRange.endDate || null}
+                    priceFeedOverrides={priceFeedOverrides}
+                    initialCapital={Number(config.initialCapital) || commonView.initial_capital}
+                    riskFreeRate={config.riskFreeRate}
+                  />
+                  {selectedRebalancePortfolio && (
+                    <Suspense fallback={<SectionLoadingFallback />}>
+                      <TaxEstimateCard
+                        portfolio={selectedRebalancePortfolio}
+                        years={commonView?.years}
+                        inputs={taxInputs}
+                        onChangeInputs={actions.setTaxInputs}
+                      />
+                    </Suspense>
+                  )}
+                </div>
+              )}
+
+              {backtestTab === 'planning' && (
+                <div
+                  role="tabpanel"
+                  id="backtest-panel-planning"
+                  aria-labelledby="backtest-tab-planning"
+                  className="space-y-3"
+                >
+                  <StressTestsCard
+                    data={effectiveView ?? commonView}
+                    hidden={hiddenSeries}
+                    defaultExpanded
+                  />
+                  <RetirementStatsCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    defaultExpanded
+                  />
+                  <MonteCarloCard
+                    data={activeData}
+                    hidden={hiddenSeries}
+                    selectedKey={effectiveSelectedStrategy?.key ?? ''}
                   />
                 </div>
               )}
             </div>
 
-            {backtestTab === 'chart' ? (
-              selectedRebalancePortfolio && (
-                <RebalanceHistory
-                  portfolio={selectedRebalancePortfolio}
-                  filter={activeRebalanceFilter}
-                  onChangeFilter={actions.handleChangeRebalanceFilter}
-                  selectedEventDates={selectedRebalanceDates}
-                  onToggleEvent={actions.handleToggleRebalanceEvent}
-                  onClearSelectedEvents={actions.handleClearPinnedRebalances}
-                  taxSettings={taxSettings}
-                />
-              )
-            ) : (
-              selectedRebalancePortfolio && (
-                <Suspense fallback={<SectionLoadingFallback />}>
-                  <TaxEstimateCard
-                    portfolio={selectedRebalancePortfolio}
-                    years={commonView?.years}
-                    inputs={taxInputs}
-                    onChangeInputs={actions.setTaxInputs}
-                  />
-                </Suspense>
-              )
+            {backtestTab === 'overview' && selectedRebalancePortfolio && (
+              <RebalanceHistory
+                portfolio={selectedRebalancePortfolio}
+                filter={activeRebalanceFilter}
+                onChangeFilter={actions.handleChangeRebalanceFilter}
+                selectedEventDates={selectedRebalanceDates}
+                onToggleEvent={actions.handleToggleRebalanceEvent}
+                onClearSelectedEvents={actions.handleClearPinnedRebalances}
+                taxSettings={taxSettings}
+              />
             )}
           </>
         )}

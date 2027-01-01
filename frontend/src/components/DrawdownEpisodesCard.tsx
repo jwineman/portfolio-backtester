@@ -22,6 +22,7 @@ interface DrawdownEpisodesCardProps {
   hidden: Record<string, boolean>;
   selectedKey: string;
   className?: string;
+  defaultExpanded?: boolean;
 }
 
 type SortMode = 'deepest' | 'chronological';
@@ -96,8 +97,9 @@ export function DrawdownEpisodesCard({
   hidden,
   selectedKey,
   className = '',
+  defaultExpanded = false,
 }: DrawdownEpisodesCardProps) {
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [sortMode, setSortMode] = useState<SortMode>('deepest');
   const [minDepth, setMinDepth] = useState<number>(0.05);
   const [selectedIds, setSelectedIds] = useState<string[] | null>(null);
