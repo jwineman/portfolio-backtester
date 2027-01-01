@@ -1,10 +1,12 @@
-import type { Strategy } from '../types';
+import type { Portfolio, Strategy } from '../types';
 
 export interface PortfolioFormRow {
   id: string;
   kind: 'ticker' | 'portfolio';
   ticker: string;
   portfolioKey?: string;
+  /** Unsaved nested sub-portfolio carried from a loaded preset until the parent is saved. */
+  embeddedPortfolio?: Portfolio;
   weight: string;
   strategies?: Strategy[];
 }
