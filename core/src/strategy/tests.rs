@@ -126,6 +126,7 @@ fn trend_following_is_stateless_and_moves_downtrend_to_cash() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let (out_a, plan_a) = trend.apply(live.clone(), DayTradePlan::default(), &ctx);
     let (out_b, plan_b) = trend.apply(live.clone(), DayTradePlan::default(), &ctx);
@@ -180,6 +181,7 @@ fn trend_following_with_cash_ticker_routes_to_defensive_etf() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (planned, plan) = apply_strategies_recursive(live.clone(), &ctx);
@@ -238,6 +240,7 @@ fn dca_contribute_and_withdraw_inject_cash_on_monthly_boundary() {
         dates: _pt_ctx_same.dates(),
         prices: &_pt_ctx_same,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let (_acct_same, plan_same) = apply_strategies_recursive(live.clone(), &ctx_same);
     assert_eq!(plan_same.cash_flow(), 0.0);
@@ -249,6 +252,7 @@ fn dca_contribute_and_withdraw_inject_cash_on_monthly_boundary() {
         dates: _pt_ctx_new.dates(),
         prices: &_pt_ctx_new,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let (acct_new, plan_new) = apply_strategies_recursive(live.clone(), &ctx_new);
     assert!((plan_new.cash_flow() - 1_000.0).abs() < 1e-9);
@@ -303,6 +307,7 @@ fn dca_withdrawal_raises_cash_via_sells_and_clamps_at_zero() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (planned, plan) = apply_strategies_recursive(live.clone(), &ctx);
@@ -362,6 +367,7 @@ fn nested_subportfolio_strategy_only_affects_its_own_sleeve() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (planned, plan) = apply_strategies_recursive(live.clone(), &ctx);
@@ -439,6 +445,7 @@ fn drift_band_rebalance_strategy_triggers_only_when_band_breached() {
         dates: _pt_ctx1.dates(),
         prices: &_pt_ctx1,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let p1 = day_prices(&map, 1);
     let (planned1, plan1) = apply_strategies_recursive(live.clone(), &ctx1);
@@ -454,6 +461,7 @@ fn drift_band_rebalance_strategy_triggers_only_when_band_breached() {
         dates: _pt_ctx2.dates(),
         prices: &_pt_ctx2,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let p2 = day_prices(&map, 2);
     let (planned2, plan2) = apply_strategies_recursive(after1.clone(), &ctx2);
@@ -514,6 +522,7 @@ fn time_based_rebalance_strategy_triggers_on_interval_from_start_date() {
             dates: pt.dates(),
             prices: &pt,
             cpi_scale: None,
+            twr_drawdown_pct: 0.0,
         };
         let p = day_prices(&map, day_index);
         let (planned, plan) = apply_strategies_recursive(live, &ctx);
@@ -632,6 +641,7 @@ fn risk_parity_weights_inversely_to_realized_volatility() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (out_a, plan_a) = apply_strategies_recursive(live.clone(), &ctx);
@@ -693,6 +703,7 @@ fn vol_targeting_scales_with_margin_leverage_and_does_not_feedback_decay() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (planned, plan) = apply_strategies_recursive(live, &ctx);
@@ -744,6 +755,7 @@ fn vol_targeting_scales_with_margin_leverage_and_does_not_feedback_decay() {
         dates: _pt_wctx.dates(),
         prices: &_pt_wctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let (pass1, _) = apply_strategies_recursive(wlive, &wctx);
     let w1 = pass1.holdings[0].active_target_weight;
@@ -825,6 +837,7 @@ fn prometheus_pipeline_risk_parity_trend_and_breadth_vol_target_composes() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (out_breadth, _) = apply_strategies_recursive(
@@ -926,6 +939,7 @@ fn prometheus_multi_day_regime_cycle_preserves_base_weights_and_avoids_leverage_
             dates: pt.dates(),
             prices: &pt,
             cpi_scale: None,
+            twr_drawdown_pct: 0.0,
         };
         let (planned, plan) = apply_strategies_recursive(live, &ctx);
 
@@ -1092,6 +1106,7 @@ fn strategies_execute_in_canonical_phase_order_regardless_of_attachment_order() 
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let out_canonical = apply_strategies_recursive(
@@ -1130,6 +1145,7 @@ fn dca_water_fills_most_underweight_slice_first_then_equalized_slices_then_all_a
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let run_case = |amount: f64| {
@@ -1243,6 +1259,7 @@ fn dca_withdrawal_drains_most_overweight_slice_first_before_selling_others() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (planned, plan) = apply_strategies_recursive(live.clone(), &ctx);
@@ -1306,6 +1323,7 @@ fn dca_water_filling_heals_drift_and_prevents_unnecessary_drift_band_rebalance()
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     let (planned, plan) = apply_strategies_recursive(live.clone(), &ctx);
@@ -1462,6 +1480,7 @@ fn per_slice_trend_strategies_run_independently_and_propagate_exposure_to_parent
             dates: _pt_ctx.dates(),
             prices: &_pt_ctx,
             cpi_scale: None,
+            twr_drawdown_pct: 0.0,
         };
         let (planned, plan) = apply_strategies_recursive(live, &ctx);
         let dp = day_prices(&map, day_idx);
@@ -1501,6 +1520,7 @@ fn per_slice_trend_strategies_run_independently_and_propagate_exposure_to_parent
             dates: _pt_ctx.dates(),
             prices: &_pt_ctx,
             cpi_scale: None,
+            twr_drawdown_pct: 0.0,
         };
         let (planned, plan) = apply_strategies_recursive(live, &ctx);
         let dp = day_prices(&map, day_idx);
@@ -1604,6 +1624,7 @@ fn parent_trend_following_respects_per_slice_trend_override() {
         dates: _pt_ctx.dates(),
         prices: &_pt_ctx,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let (planned, plan) = apply_strategies_recursive(live, &ctx);
     let dp = day_prices(&map, 19);
@@ -1936,6 +1957,7 @@ fn dca_modifiers_respect_end_date_annual_growth_and_cpi_scaling() {
         dates: &dates,
         prices: &table,
         cpi_scale: Some(&cpi_scale),
+        twr_drawdown_pct: 0.0,
     };
     let (_, plan_cpi) = apply_strategies_recursive(base_acct.clone(), &ctx_cpi);
     let expected_days = (one_year - start).num_days() as f64;
@@ -1958,6 +1980,7 @@ fn dca_modifiers_respect_end_date_annual_growth_and_cpi_scaling() {
         dates: &dates,
         prices: &table,
         cpi_scale: Some(&cpi_scale),
+        twr_drawdown_pct: 0.0,
     };
     let (_, plan_end) = apply_strategies_recursive(base_acct, &ctx_after_end);
     assert!(plan_end.cash_flow().abs() < 1e-9);
@@ -2018,6 +2041,7 @@ fn one_time_cashflow_fires_once_on_first_trading_day_on_or_after_target_date() {
             dates: &dates,
             prices: &table,
             cpi_scale: None,
+            twr_drawdown_pct: 0.0,
         };
         apply_strategies_recursive(acct.clone(), &ctx).1.cash_flow()
     };
@@ -2065,6 +2089,7 @@ fn cashflow_routing_supports_current_weights_asset_and_priority_modes() {
             dates: &dates,
             prices: &table,
             cpi_scale: None,
+            twr_drawdown_pct: 0.0,
         };
         let (_, plan) = apply_strategies_recursive(acct, &ctx);
         plan.slice_adjustments().to_vec()
@@ -2312,6 +2337,7 @@ fn tactical_rule_evaluates_all_condition_types_and_warmup_neutrality() {
         dates: pt.dates(),
         prices: &pt,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
 
     // 1. PriceVsSma: warmup (day 1 with 5d SMA) -> true (risk-on)
@@ -2480,4 +2506,236 @@ fn tactical_rule_evaluates_all_condition_types_and_warmup_neutrality() {
     let weights = after.leaf_weights_pct(&dp, &dates[29]).expect("weights");
     assert!(weights.get("SPY").copied().unwrap_or(0.0) < 0.01);
     assert!((weights.get("BIL").copied().unwrap_or(0.0) - 100.0).abs() < 0.01);
+}
+
+#[test]
+fn dynamic_dca_validation_and_tier_matching() {
+    let base_tiers = vec![
+        DrawdownDcaTier {
+            drawdown_pct: 10.0,
+            multiplier: 1.5,
+        },
+        DrawdownDcaTier {
+            drawdown_pct: 20.0,
+            multiplier: 2.0,
+        },
+    ];
+
+    // Valid
+    let valid = Strategy::DynamicDca {
+        name: "".to_string(),
+        amount: 500.0,
+        frequency: DcaFrequency::Monthly,
+        tiers: base_tiers.clone(),
+        end_date: Some("2025-12-31".to_string()),
+        inflation_indexed: true,
+    }
+    .validate()
+    .expect("valid dynamic dca");
+    assert_eq!(valid.name(), "Drawdown-Tier DCA");
+
+    // Empty tiers rejected
+    assert!(
+        Strategy::DynamicDca {
+            name: "Empty".to_string(),
+            amount: 500.0,
+            frequency: DcaFrequency::Monthly,
+            tiers: vec![],
+            end_date: None,
+            inflation_indexed: false,
+        }
+        .validate()
+        .is_err()
+    );
+
+    // >3 tiers rejected
+    assert!(
+        Strategy::DynamicDca {
+            name: "TooMany".to_string(),
+            amount: 500.0,
+            frequency: DcaFrequency::Monthly,
+            tiers: (1..=4)
+                .map(|i| DrawdownDcaTier {
+                    drawdown_pct: (i * 5) as f64,
+                    multiplier: 1.0 + i as f64 * 0.5,
+                })
+                .collect(),
+            end_date: None,
+            inflation_indexed: false,
+        }
+        .validate()
+        .is_err()
+    );
+
+    // Non-ascending tiers rejected
+    assert!(
+        Strategy::DynamicDca {
+            name: "Unordered".to_string(),
+            amount: 500.0,
+            frequency: DcaFrequency::Monthly,
+            tiers: vec![
+                DrawdownDcaTier {
+                    drawdown_pct: 20.0,
+                    multiplier: 2.0,
+                },
+                DrawdownDcaTier {
+                    drawdown_pct: 10.0,
+                    multiplier: 1.5,
+                },
+            ],
+            end_date: None,
+            inflation_indexed: false,
+        }
+        .validate()
+        .is_err()
+    );
+
+    // Multiplier > 5x rejected
+    assert!(
+        Strategy::DynamicDca {
+            name: "TooHighMult".to_string(),
+            amount: 500.0,
+            frequency: DcaFrequency::Monthly,
+            tiers: vec![DrawdownDcaTier {
+                drawdown_pct: 10.0,
+                multiplier: 5.1,
+            }],
+            end_date: None,
+            inflation_indexed: false,
+        }
+        .validate()
+        .is_err()
+    );
+
+    // DD <= 0 or > 100 rejected
+    assert!(
+        Strategy::DynamicDca {
+            name: "BadDD".to_string(),
+            amount: 500.0,
+            frequency: DcaFrequency::Monthly,
+            tiers: vec![DrawdownDcaTier {
+                drawdown_pct: 0.0,
+                multiplier: 1.5,
+            }],
+            end_date: None,
+            inflation_indexed: false,
+        }
+        .validate()
+        .is_err()
+    );
+
+    // Tier matching checks
+    assert!((rebalance::matched_dca_multiplier(&base_tiers, 0.0) - 1.0).abs() < 1e-12);
+    assert!((rebalance::matched_dca_multiplier(&base_tiers, 9.9) - 1.0).abs() < 1e-12);
+    assert!((rebalance::matched_dca_multiplier(&base_tiers, 10.0) - 1.5).abs() < 1e-12);
+    assert!((rebalance::matched_dca_multiplier(&base_tiers, 19.5) - 1.5).abs() < 1e-12);
+    assert!((rebalance::matched_dca_multiplier(&base_tiers, 20.0) - 2.0).abs() < 1e-12);
+    assert!((rebalance::matched_dca_multiplier(&base_tiers, 45.0) - 2.0).abs() < 1e-12);
+
+    // Portfolio detects inflation_indexed DynamicDca
+    let port = Portfolio {
+        name: "Indexed".to_string(),
+        slices: vec![PortfolioSlice {
+            target: AllocationTarget::Ticker {
+                symbol: "SPY".to_string(),
+            },
+            weight: 100.0,
+        }],
+        strategies: vec![valid],
+    };
+    assert!(port.has_inflation_indexed_dca());
+}
+
+#[test]
+fn dynamic_dca_scales_by_twr_drawdown_cpi_end_date_and_routing() {
+    let dates = vec!["2024-01-31".to_string(), "2024-02-01".to_string()];
+    let aaa = vec![100.0, 100.0];
+    let bbb = vec![100.0, 100.0];
+    let mut map: BTreeMap<String, &[f64]> = BTreeMap::new();
+    map.insert("AAA".to_string(), &aaa);
+    map.insert("BBB".to_string(), &bbb);
+    let pt = make_price_table(&dates, &map, &map);
+    let cpi = vec![1.0, 1.1];
+
+    let spec = Portfolio {
+        name: "DynRoute".to_string(),
+        slices: vec![
+            PortfolioSlice {
+                target: AllocationTarget::Ticker {
+                    symbol: "AAA".to_string(),
+                },
+                weight: 50.0,
+            },
+            PortfolioSlice {
+                target: AllocationTarget::Ticker {
+                    symbol: "BBB".to_string(),
+                },
+                weight: 50.0,
+            },
+        ],
+        strategies: vec![
+            Strategy::CashflowRouting {
+                name: "Route BBB".to_string(),
+                mode: CashflowRoutingMode::Asset {
+                    ticker: "BBB".to_string(),
+                },
+            },
+            Strategy::DynamicDca {
+                name: "DD-DCA".to_string(),
+                amount: 100.0,
+                frequency: DcaFrequency::Monthly,
+                tiers: vec![
+                    DrawdownDcaTier {
+                        drawdown_pct: 10.0,
+                        multiplier: 1.5,
+                    },
+                    DrawdownDcaTier {
+                        drawdown_pct: 20.0,
+                        multiplier: 2.0,
+                    },
+                ],
+                end_date: Some("2024-02-15".to_string()),
+                inflation_indexed: true,
+            },
+        ],
+    }
+    .validate()
+    .expect("valid");
+
+    let live = Account::from_portfolio_indexed(&spec, 10_000.0, &pt, 0, &dates[0]).expect("init");
+    let ctx_dd20 = MarketContext {
+        day_index: 1,
+        sim_start_index: 0,
+        dates: pt.dates(),
+        prices: &pt,
+        cpi_scale: Some(&cpi),
+        twr_drawdown_pct: 22.0,
+    };
+    let (_acc, plan) = apply_strategies_recursive(live.clone(), &ctx_dd20);
+    // 100 base * 2.0 (20% DD tier) * 1.1 (CPI) = $220 routed into BBB (index 1)
+    assert!((plan.cash_flow() - 220.0).abs() < 1e-6);
+    assert!((plan.slice_adjustments()[0] - 0.0).abs() < 1e-6);
+    assert!((plan.slice_adjustments()[1] - 220.0).abs() < 1e-6);
+
+    // Past end_date: no cashflow
+    let spec_ended = Portfolio {
+        strategies: vec![Strategy::DynamicDca {
+            name: "Ended".to_string(),
+            amount: 100.0,
+            frequency: DcaFrequency::Monthly,
+            tiers: vec![DrawdownDcaTier {
+                drawdown_pct: 10.0,
+                multiplier: 2.0,
+            }],
+            end_date: Some("2024-01-31".to_string()),
+            inflation_indexed: false,
+        }],
+        ..spec
+    }
+    .validate()
+    .expect("valid");
+    let live_ended =
+        Account::from_portfolio_indexed(&spec_ended, 10_000.0, &pt, 0, &dates[0]).expect("init");
+    let (_acc2, plan2) = apply_strategies_recursive(live_ended, &ctx_dd20);
+    assert!(plan2.cash_flow().abs() < 1e-9);
 }

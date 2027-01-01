@@ -112,6 +112,7 @@ fn rebalance_nets_overlapping_trades_across_subportfolios() {
         dates: table.dates(),
         prices: &table,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let (planned, plan) = apply_strategies_recursive(live.clone(), &ctx);
 
@@ -171,6 +172,7 @@ fn rebalance_rolls_up_child_trigger_even_when_parent_band_not_breached() {
         dates: table.dates(),
         prices: &table,
         cpi_scale: None,
+        twr_drawdown_pct: 0.0,
     };
     let (planned, plan) = apply_strategies_recursive(live.clone(), &ctx);
 

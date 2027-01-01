@@ -553,13 +553,17 @@ impl Portfolio {
         })
     }
 
-    /// Returns `true` if this portfolio or any nested sub-portfolio uses an inflation-indexed DCA strategy.
+    /// Returns `true` if this portfolio or any nested sub-portfolio uses an inflation-indexed DCA
+    /// or Drawdown-Tier DCA strategy.
     #[must_use]
     pub fn has_inflation_indexed_dca(&self) -> bool {
         self.strategies.iter().any(|s| {
             matches!(
                 s,
                 Strategy::Dca {
+                    inflation_indexed: true,
+                    ..
+                } | Strategy::DynamicDca {
                     inflation_indexed: true,
                     ..
                 }

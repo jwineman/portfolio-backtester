@@ -2034,3 +2034,75 @@ fn tactical_rule_signal_ticker_does_not_truncate_backtest_window() {
             .is_some_and(|t| t.gross_exposure_pct < 1.0)
     );
 }
+
+#[test]
+fn dynamic_dca_uses_twr_drawdown_unaffected_by_deposits() {
+    use crate::portfolio::{AllocationTarget, PortfolioSlice};
+    use crate::strategy::{CashFlowDirection, DcaFrequency, DrawdownDcaTier, Strategy};
+
+    // SPY stays at 100 in Jan, drops -20% to 80 in Feb and Mar.
+    // A huge $50,000 one-time deposit lands on Feb 15 so dollar balance is FAR above $10,000 peak,
+    // yet TWR drawdown is still -20%. The March monthly DynamicDca must therefore contribute 2x ($200).
+    let mut map = HashMap::new();
+    map.insert(
+        "SPY".to_string(),
+        make_bars(&[
+            ("2024-01-31", 100.0),
+            ("2024-02-01", 80.0),
+            ("2024-02-15", 80.0),
+            ("2024-03-01", 80.0),
+        ]),
+    );
+    let md = MarketData::from_bars(map);
+
+    let portfolio = Portfolio {
+        name: "TWR DD Check".to_string(),
+        slices: vec![PortfolioSlice {
+            target: AllocationTarget::Ticker {
+                symbol: "SPY".to_string(),
+            },
+            weight: 100.0,
+        }],
+        strategies: vec![
+            Strategy::OneTimeCashflow {
+                name: "Big Deposit".to_string(),
+                direction: CashFlowDirection::Contribute,
+                amount: 50_000.0,
+                date: "2024-02-15".to_string(),
+            },
+            Strategy::DynamicDca {
+                name: "DD-DCA".to_string(),
+                amount: 100.0,
+                frequency: DcaFrequency::Monthly,
+                tiers: vec![DrawdownDcaTier {
+                    drawdown_pct: 20.0,
+                    multiplier: 2.0,
+                }],
+                end_date: None,
+                inflation_indexed: false,
+            },
+        ],
+    };
+
+    let req = BacktestRequest {
+        portfolio,
+        initial_capital: 10_000.0,
+        risk_free_rate: RiskFreeRate::Fixed { rate_pct: 0.0 },
+        align_to_benchmarks: false,
+        include_benchmarks: false,
+        start_date: None,
+        end_date: None,
+        price_feeds: std::collections::BTreeMap::new(),
+    };
+    let spec = validate_portfolio_request(&req).expect("valid req");
+    let rf = RiskFreeSchedule::from_rate(req.risk_free_rate, None);
+    let resp = run_portfolio_backtest_with_catalog(&req, spec, rf, &md, &AssetCatalog::empty())
+        .expect("backtest succeeds");
+    let dca = resp.dca_summary.expect("dca summary");
+    // Feb 1 (-20% TWR DD): $200 + Feb 15: $50,000 + Mar 1 (still -20% TWR DD despite $50k deposit!): $200
+    assert!(
+        (dca.total_contributed - 50_400.0).abs() < 1e-6,
+        "expected $50,400 contributed (2x DCA even after $50k deposit), got {}",
+        dca.total_contributed
+    );
+}

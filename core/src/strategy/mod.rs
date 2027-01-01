@@ -38,6 +38,10 @@ pub const MAX_TACTICAL_CONDITIONS: usize = 4;
 pub const MAX_VOL_LOOKBACK_DAYS: usize = 504;
 /// Maximum per-period DCA contribution or withdrawal amount.
 pub const MAX_DCA_AMOUNT: f64 = 1e9;
+/// Maximum number of drawdown tiers in a single [`Strategy::DynamicDca`].
+pub const MAX_DCA_TIERS: usize = 3;
+/// Maximum contribution multiplier allowed for any [`DrawdownDcaTier`].
+pub const MAX_DCA_TIER_MULTIPLIER: f64 = 5.0;
 /// Minimum allowed annual DCA cashflow growth rate percentage (`-50%`).
 pub const MIN_DCA_ANNUAL_GROWTH_PCT: f64 = -50.0;
 /// Maximum allowed annual DCA cashflow growth rate percentage (`100%`).
@@ -289,6 +293,16 @@ pub struct AccountPolicies {
     pub margin: MarginPolicy,
 }
 
+/// A single ascending time-weighted drawdown tier for [`Strategy::DynamicDca`].
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+pub struct DrawdownDcaTier {
+    /// Positive TWR drawdown threshold percentage in `(0, 100]` (e.g. `10.0` means `-10%` DD).
+    pub drawdown_pct: f64,
+    /// Contribution multiplier in `(0, 5.0]` applied when TWR drawdown meets or exceeds threshold.
+    pub multiplier: f64,
+}
+
 /// Read-only market data slice passed to stateless strategies for deterministic evaluation.
 #[derive(Debug, Clone, Copy)]
 pub struct MarketContext<'a> {
@@ -298,6 +312,8 @@ pub struct MarketContext<'a> {
     pub prices: &'a PriceTable,
     /// Optional CPI multiplier (`cpi(date) / cpi(sim_start_date)`) aligned with `dates`.
     pub cpi_scale: Option<&'a [f64]>,
+    /// Portfolio's pre-flow time-weighted drawdown percentage (`0..=100`, positive below TWR peak).
+    pub twr_drawdown_pct: f64,
 }
 
 impl MarketContext<'_> {
@@ -674,6 +690,7 @@ pub enum StrategyKind {
     TrendFollowing,
     TacticalRule,
     Dca,
+    DynamicDca,
     OneTimeCashflow,
     CashflowRouting,
     DriftBandRebalance,
@@ -721,6 +738,18 @@ pub enum Strategy {
         #[serde(default, skip_serializing_if = "is_zero_f64")]
         #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
         annual_growth_pct: f64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "ts-export", ts(as = "Option<bool>", optional))]
+        inflation_indexed: bool,
+    },
+    DynamicDca {
+        name: String,
+        amount: f64,
+        frequency: DcaFrequency,
+        tiers: Vec<DrawdownDcaTier>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        end_date: Option<String>,
         #[serde(default, skip_serializing_if = "is_false")]
         #[cfg_attr(feature = "ts-export", ts(as = "Option<bool>", optional))]
         inflation_indexed: bool,
@@ -812,6 +841,14 @@ pub enum ActiveStrategy {
         annual_growth_pct: f64,
         inflation_indexed: bool,
     },
+    DynamicDca {
+        name: String,
+        amount: f64,
+        frequency: DcaFrequency,
+        tiers: Vec<DrawdownDcaTier>,
+        end_date: Option<NaiveDate>,
+        inflation_indexed: bool,
+    },
     OneTimeCashflow {
         name: String,
         direction: CashFlowDirection,
@@ -855,7 +892,9 @@ impl ActiveStrategy {
     #[must_use]
     pub const fn phase(&self) -> StrategyPhase {
         match self {
-            Self::Dca { .. } | Self::OneTimeCashflow { .. } => StrategyPhase::CashFlow,
+            Self::Dca { .. } | Self::DynamicDca { .. } | Self::OneTimeCashflow { .. } => {
+                StrategyPhase::CashFlow
+            }
             Self::RiskParity { .. } => StrategyPhase::BaseAllocation,
             Self::TrendFollowing { .. } | Self::TacticalRule { .. } => StrategyPhase::SignalOverlay,
             Self::VolatilityTargeting { .. }
@@ -931,6 +970,23 @@ impl ActiveStrategy {
                 *frequency,
                 *end_date,
                 *annual_growth_pct,
+                *inflation_indexed,
+            ),
+            Self::DynamicDca {
+                amount,
+                frequency,
+                tiers,
+                end_date,
+                inflation_indexed,
+                ..
+            } => rebalance::apply_dynamic_dca(
+                account,
+                plan,
+                ctx,
+                *amount,
+                *frequency,
+                tiers,
+                *end_date,
                 *inflation_indexed,
             ),
             Self::OneTimeCashflow {
@@ -1131,6 +1187,26 @@ pub fn partition_strategies(
                     inflation_indexed: *inflation_indexed,
                 });
             }
+            Strategy::DynamicDca {
+                name,
+                amount,
+                frequency,
+                tiers,
+                end_date,
+                inflation_indexed,
+            } => {
+                let parsed_end = end_date
+                    .as_deref()
+                    .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok());
+                active.push(ActiveStrategy::DynamicDca {
+                    name: name.clone(),
+                    amount: *amount,
+                    frequency: *frequency,
+                    tiers: tiers.clone(),
+                    end_date: parsed_end,
+                    inflation_indexed: *inflation_indexed,
+                });
+            }
             Strategy::OneTimeCashflow {
                 name,
                 direction,
@@ -1218,6 +1294,7 @@ impl Strategy {
             Self::TrendFollowing { .. } => StrategyKind::TrendFollowing,
             Self::TacticalRule { .. } => StrategyKind::TacticalRule,
             Self::Dca { .. } => StrategyKind::Dca,
+            Self::DynamicDca { .. } => StrategyKind::DynamicDca,
             Self::OneTimeCashflow { .. } => StrategyKind::OneTimeCashflow,
             Self::CashflowRouting { .. } => StrategyKind::CashflowRouting,
             Self::DriftBandRebalance { .. } => StrategyKind::DriftBandRebalance,
@@ -1237,6 +1314,7 @@ impl Strategy {
             Self::TrendFollowing { name, .. }
             | Self::TacticalRule { name, .. }
             | Self::Dca { name, .. }
+            | Self::DynamicDca { name, .. }
             | Self::OneTimeCashflow { name, .. }
             | Self::CashflowRouting { name, .. }
             | Self::DriftBandRebalance { name, .. }
@@ -1254,6 +1332,7 @@ impl Strategy {
     pub const fn phase(&self) -> StrategyPhase {
         match self {
             Self::Dca { .. }
+            | Self::DynamicDca { .. }
             | Self::OneTimeCashflow { .. }
             | Self::CashflowRouting { .. }
             | Self::DividendReinvestment { .. }
@@ -1380,6 +1459,71 @@ impl Strategy {
                     frequency: *frequency,
                     end_date: normalized_end,
                     annual_growth_pct: *annual_growth_pct,
+                    inflation_indexed: *inflation_indexed,
+                })
+            }
+            Self::DynamicDca {
+                name,
+                amount,
+                frequency,
+                tiers,
+                end_date,
+                inflation_indexed,
+            } => {
+                let clean_name = sanitize_strategy_name(name, "Drawdown-Tier DCA");
+                if !amount.is_finite() || *amount <= 0.0 || *amount > MAX_DCA_AMOUNT {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{clean_name}': base DCA amount must be greater than $0 and at most $1B."
+                    )));
+                }
+                if tiers.is_empty() || tiers.len() > MAX_DCA_TIERS {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{clean_name}': must define between 1 and {MAX_DCA_TIERS} drawdown tiers."
+                    )));
+                }
+                let mut prev_dd = 0.0_f64;
+                for tier in tiers {
+                    if !tier.drawdown_pct.is_finite()
+                        || tier.drawdown_pct <= 0.0
+                        || tier.drawdown_pct > 100.0
+                    {
+                        return Err(BacktestError::Validation(format!(
+                            "Strategy '{clean_name}': tier drawdown threshold must be between 0% (exclusive) and 100%."
+                        )));
+                    }
+                    if tier.drawdown_pct <= prev_dd {
+                        return Err(BacktestError::Validation(format!(
+                            "Strategy '{clean_name}': drawdown tiers must be strictly ascending."
+                        )));
+                    }
+                    if !tier.multiplier.is_finite()
+                        || tier.multiplier <= 0.0
+                        || tier.multiplier > MAX_DCA_TIER_MULTIPLIER
+                    {
+                        return Err(BacktestError::Validation(format!(
+                            "Strategy '{clean_name}': tier multiplier must be greater than 0 and at most {MAX_DCA_TIER_MULTIPLIER}x."
+                        )));
+                    }
+                    prev_dd = tier.drawdown_pct;
+                }
+                let normalized_end = match end_date.as_deref().map(str::trim) {
+                    Some(raw) if !raw.is_empty() => {
+                        let parsed = NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+                            BacktestError::InvalidDate {
+                                field: "end_date",
+                                value: raw.to_string(),
+                            }
+                        })?;
+                        Some(parsed.format("%Y-%m-%d").to_string())
+                    }
+                    _ => None,
+                };
+                Ok(Self::DynamicDca {
+                    name: clean_name,
+                    amount: *amount,
+                    frequency: *frequency,
+                    tiers: tiers.clone(),
+                    end_date: normalized_end,
                     inflation_indexed: *inflation_indexed,
                 })
             }

@@ -5,8 +5,8 @@ use super::calendar::{
     should_trigger_dca_with_offset, should_trigger_interval_rebalance_naive,
 };
 use super::{
-    CashFlowDirection, CashflowRoutingMode, DRIFT_TIE_EPSILON, DcaFrequency, MarketContext,
-    WEIGHT_EPSILON,
+    CashFlowDirection, CashflowRoutingMode, DRIFT_TIE_EPSILON, DcaFrequency, DrawdownDcaTier,
+    MarketContext, WEIGHT_EPSILON,
 };
 use crate::portfolio::{
     Account, DOLLAR_EPSILON, DayTradePlan, REPORTABLE_DOLLAR_EPSILON, RebalanceTrigger,
@@ -355,6 +355,59 @@ pub(super) fn apply_dca(
     }
 
     execute_cashflow(account, plan, ctx, direction, scaled_amount)
+}
+
+/// Returns the contribution multiplier for the highest matched ascending drawdown tier,
+/// defaulting to `1.0x` below the first tier.
+pub(super) fn matched_dca_multiplier(tiers: &[DrawdownDcaTier], twr_drawdown_pct: f64) -> f64 {
+    let mut mult = 1.0;
+    for tier in tiers {
+        if twr_drawdown_pct + 1e-12 >= tier.drawdown_pct {
+            mult = tier.multiplier;
+        } else {
+            break;
+        }
+    }
+    mult
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_dynamic_dca(
+    account: Account,
+    plan: DayTradePlan,
+    ctx: &MarketContext<'_>,
+    amount: f64,
+    frequency: DcaFrequency,
+    tiers: &[DrawdownDcaTier],
+    end_date: Option<NaiveDate>,
+    inflation_indexed: bool,
+) -> (Account, DayTradePlan) {
+    let sim_offset = ctx.sim_day_offset();
+    if let (Some(end), Some(&today)) = (end_date, ctx.dates.get(ctx.day_index))
+        && today > end
+    {
+        return (account, plan);
+    }
+    if !should_trigger_dca_with_offset(frequency, ctx.day_index, sim_offset, ctx.dates) {
+        return (account, plan);
+    }
+
+    let mut scaled_amount = amount * matched_dca_multiplier(tiers, ctx.twr_drawdown_pct);
+    if inflation_indexed {
+        scaled_amount *= ctx.cpi_multiplier_at(ctx.day_index);
+    }
+
+    if !scaled_amount.is_finite() || scaled_amount <= DOLLAR_EPSILON {
+        return (account, plan);
+    }
+
+    execute_cashflow(
+        account,
+        plan,
+        ctx,
+        CashFlowDirection::Contribute,
+        scaled_amount,
+    )
 }
 
 pub(super) fn apply_one_time_cashflow(

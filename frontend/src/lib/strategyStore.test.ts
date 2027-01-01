@@ -895,4 +895,42 @@ describe('strategyStore', () => {
     expect(formatStrategySummary(rule)).toBe('SPY > SMA(200) AND ^VIX < 30 · weekly → BIL');
     expect(formatPortfolioDisplayName('Core', [rule])).toBe('Core Tactical (2 AND)→BIL');
   });
+
+  it('validates, keys, and formats Drawdown-Tier DCA strategies', () => {
+    const dyn: Strategy = {
+      kind: 'dynamic_dca',
+      name: 'Ignored',
+      amount: 500,
+      frequency: 'monthly',
+      tiers: [
+        { drawdown_pct: 10, multiplier: 1.5 },
+        { drawdown_pct: 20, multiplier: 2 },
+      ],
+      inflation_indexed: true,
+    };
+    expect(isValidStrategy(dyn)).toBe(true);
+    expect(isValidStrategy({ ...dyn, tiers: [] })).toBe(false);
+    expect(
+      isValidStrategy({
+        ...dyn,
+        tiers: [
+          { drawdown_pct: 20, multiplier: 2 },
+          { drawdown_pct: 10, multiplier: 1.5 },
+        ],
+      })
+    ).toBe(false);
+    expect(
+      isValidStrategy({
+        ...dyn,
+        tiers: [{ drawdown_pct: 10, multiplier: 6 }],
+      })
+    ).toBe(false);
+
+    expect(strategyKey(dyn)).toBe('dynamic_dca:500:monthly:10x1.5,20x2::1');
+    expect(formatStrategyName(dyn)).toBe('DD-DCA $500 Monthly (up to 2x) CPI');
+    expect(formatStrategySummary(dyn)).toBe(
+      'DD-DCA $500 · monthly · 10% DD→1.5x, 20% DD→2x · CPI-indexed'
+    );
+    expect(formatPortfolioDisplayName('Core', [dyn])).toBe('Core DD-DCA $500/mo (2x) CPI');
+  });
 });

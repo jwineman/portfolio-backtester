@@ -261,6 +261,30 @@ fn format_short_strategy_tag(spec: &Strategy) -> String {
             }
             tag
         }
+        Strategy::DynamicDca {
+            amount,
+            frequency,
+            tiers,
+            inflation_indexed,
+            ..
+        } => {
+            let amt = format!("${}", format_compact_number(*amount, 2));
+            let freq = match frequency {
+                DcaFrequency::Weekly => "week",
+                DcaFrequency::Biweekly => "2wk",
+                DcaFrequency::Monthly => "mo",
+                DcaFrequency::Quarterly => "qtr",
+            };
+            let max_mult = tiers.iter().map(|t| t.multiplier).fold(1.0_f64, f64::max);
+            let mut tag = format!(
+                "DD-DCA {amt}/{freq} (up to {}x)",
+                format_compact_number(max_mult, 2)
+            );
+            if *inflation_indexed {
+                tag.push_str(" CPI");
+            }
+            tag
+        }
         Strategy::OneTimeCashflow {
             direction,
             amount,
