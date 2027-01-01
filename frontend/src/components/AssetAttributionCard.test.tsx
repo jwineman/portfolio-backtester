@@ -181,9 +181,23 @@ describe('AssetAttributionCard', () => {
       expect(req.price_feeds).toEqual({ GLDM: { kind: 'proxy', source_symbol: 'GLD' } });
     }
 
-    // Visual bars and benchmark badge appear
+    // Visual bars, Div Ratio pill, Holdings Correlation Heatmap, and benchmark badge appear
     expect(screen.getByLabelText('Return vs Risk Contribution chart')).toBeInTheDocument();
     expect(screen.getByText('Total World')).toBeInTheDocument();
+    expect(screen.getByText(/Div Ratio:/i)).toBeInTheDocument();
+
+    const corrTable = screen.getByRole('table', { name: /holdings correlation matrix/i });
+    expect(corrTable).toBeInTheDocument();
+    expect(screen.getByText(/^Avg:\s*[+-]\d+\.\d{2}$/)).toBeInTheDocument();
+    const corrCells = within(corrTable).getAllByRole('cell');
+    expect(corrCells).toHaveLength(4);
+    expect(corrCells[0]).toHaveTextContent('1.00');
+    expect(corrCells[3]).toHaveTextContent('1.00');
+    expect(corrCells[1]).toHaveAttribute(
+      'title',
+      expect.stringContaining('VTI vs. BND:')
+    );
+    expect(corrCells[1].textContent).toBe(corrCells[2].textContent);
 
     // Collapse & re-expand -> served from cache, no extra fetches
     await user.click(toggle);
@@ -271,5 +285,20 @@ describe('AssetAttributionCard', () => {
       screen.getByText(/No leaf holdings available for the selected portfolio/i)
     ).toBeInTheDocument();
     expect(mockedRunBacktest).not.toHaveBeenCalled();
+  });
+
+  it('omits Div Ratio pill and correlation heatmap for a single-holding portfolio', async () => {
+    const user = userEvent.setup();
+    render(
+      <AssetAttributionCard
+        data={makeCommonView()}
+        allocations={[{ ticker: 'VTI', weight: 100 }]}
+      />
+    );
+    await user.click(screen.getByRole('button', { name: /asset stats & attribution/i }));
+    await screen.findByRole('table', { name: /asset standalone statistics and attribution/i });
+
+    expect(screen.queryByText(/Div Ratio:/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: /holdings correlation matrix/i })).not.toBeInTheDocument();
   });
 });

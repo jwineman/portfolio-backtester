@@ -51,6 +51,47 @@ const EMPTY_FETCH_STATE: FetchState = {
 
 const LOWER_IS_BETTER_KEYS = new Set<SortKey>(['volatility', 'ulcer']);
 
+function correlationCellStyle(
+  value: number | null,
+  isDiagonal: boolean
+): {
+  backgroundColor: string;
+  color: string;
+} {
+  if (isDiagonal) {
+    return { backgroundColor: 'rgba(30, 41, 59, 0.75)', color: '#94a3b8' };
+  }
+  if (value === null) {
+    return { backgroundColor: 'rgba(15, 23, 42, 0.5)', color: '#64748b' };
+  }
+  if (value < 0) {
+    const t = Math.min(1, Math.abs(value));
+    const alpha = 0.14 + t * 0.56;
+    return {
+      backgroundColor: `rgba(14, 165, 233, ${alpha.toFixed(2)})`,
+      color: t > 0.45 ? '#f0f9ff' : '#bae6fd',
+    };
+  }
+  if (value < 0.25) {
+    return { backgroundColor: 'rgba(30, 41, 59, 0.45)', color: '#cbd5e1' };
+  }
+  const t = Math.min(1, (value - 0.25) / 0.75);
+  const r = Math.round(217 + t * (234 - 217));
+  const g = Math.round(119 + t * (88 - 119));
+  const b = Math.round(6 + t * (12 - 6));
+  const alpha = 0.22 + t * 0.55;
+  return {
+    backgroundColor: `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(2)})`,
+    color: t > 0.45 ? '#fff7ed' : '#fed7aa',
+  };
+}
+
+function formatAvgCorrelation(value: number): string {
+  const rounded = value.toFixed(2);
+  if (rounded === '-0.00') return '+0.00';
+  return value >= 0 ? `+${rounded}` : rounded;
+}
+
 export function AssetAttributionCard({
   data,
   allocations,
@@ -470,6 +511,17 @@ export function AssetAttributionCard({
                           </span>
                         </span>
                       )}
+                      {attribution.diversificationRatio !== null && (
+                        <span
+                          title="Diversification Ratio: (Σ wᵢ · σᵢ) / σₚ — 1.00 when perfectly correlated, > 1.00 when diversified"
+                          className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-slate-300"
+                        >
+                          Div Ratio:{' '}
+                          <span className="font-semibold text-sky-300">
+                            {formatRatio(attribution.diversificationRatio)}
+                          </span>
+                        </span>
+                      )}
                       {benchmarkLabel && (
                         <span className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 text-slate-300">
                           β vs <span className="font-semibold text-slate-100">{benchmarkLabel}</span>
@@ -682,6 +734,127 @@ export function AssetAttributionCard({
                       )}
                     </table>
                   </div>
+
+                  {attribution.rows.length >= 2 &&
+                    attribution.correlations.length === attribution.rows.length && (
+                      <div className="rounded-lg border border-slate-800/80 bg-slate-950/50 p-3">
+                        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                              Holdings Correlation Heatmap
+                            </span>
+                            <span className="text-[10px] text-slate-500">daily returns</span>
+                          </div>
+                          <div className="flex items-center gap-2 font-mono text-[11px]">
+                            {attribution.avgPairwiseCorrelation !== null && (
+                              <span className="rounded-md border border-slate-700/80 bg-slate-900/90 px-2 py-0.5 font-semibold text-slate-200">
+                                Avg: {formatAvgCorrelation(attribution.avgPairwiseCorrelation)}
+                              </span>
+                            )}
+                            <span className="text-slate-500">
+                              {attribution.sampleDays.toLocaleString()}d
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="overflow-x-auto">
+                          <table
+                            aria-label="Holdings correlation matrix"
+                            className="w-full border-separate border-spacing-1 text-xs"
+                          >
+                            <thead>
+                              <tr>
+                                <th className="px-2 py-1 text-left text-[10px] font-semibold tracking-wider text-slate-500 uppercase" />
+                                {attribution.rows.map((colRow) => (
+                                  <th
+                                    key={colRow.ticker}
+                                    className="min-w-[72px] px-2 py-1 text-center font-mono text-[11px] font-semibold text-slate-300"
+                                  >
+                                    <span className="inline-flex max-w-[100px] items-center justify-center gap-1">
+                                      <span
+                                        className="h-2 w-2 shrink-0 rounded-full"
+                                        style={{
+                                          backgroundColor:
+                                            tickerColors.get(colRow.ticker) ?? '#94a3b8',
+                                        }}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="truncate">{colRow.ticker}</span>
+                                    </span>
+                                  </th>
+                                ))}
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {attribution.rows.map((rowItem, i) => (
+                                <tr key={rowItem.ticker}>
+                                  <th
+                                    scope="row"
+                                    className="max-w-[120px] whitespace-nowrap px-2 py-1.5 text-left font-mono text-[11px] font-semibold text-slate-200"
+                                  >
+                                    <span className="inline-flex items-center gap-1.5">
+                                      <span
+                                        className="h-2 w-2 shrink-0 rounded-full"
+                                        style={{
+                                          backgroundColor:
+                                            tickerColors.get(rowItem.ticker) ?? '#94a3b8',
+                                        }}
+                                        aria-hidden="true"
+                                      />
+                                      <span className="truncate">{rowItem.ticker}</span>
+                                    </span>
+                                  </th>
+                                  {attribution.rows.map((colItem, j) => {
+                                    const val = attribution.correlations[i]?.[j] ?? null;
+                                    const isDiag = i === j;
+                                    const style = correlationCellStyle(val, isDiag);
+                                    const title =
+                                      val === null
+                                        ? `${rowItem.ticker} vs. ${colItem.ticker}: insufficient data`
+                                        : `${rowItem.ticker} vs. ${colItem.ticker}: ${formatRatio(val)} daily correlation (${attribution.sampleDays} days)`;
+
+                                    return (
+                                      <td
+                                        key={colItem.ticker}
+                                        title={title}
+                                        style={style}
+                                        className="tabular-nums rounded-md px-2 py-1.5 text-center font-mono text-[11px] font-semibold"
+                                      >
+                                        {val === null ? '—' : formatRatio(val)}
+                                      </td>
+                                    );
+                                  })}
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+
+                        <div className="mt-2.5 flex items-center justify-center gap-3 text-[10px] text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <span
+                              className="h-2.5 w-2.5 rounded-sm"
+                              style={{ backgroundColor: 'rgba(14, 165, 233, 0.55)' }}
+                            />
+                            Negative (hedges)
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span
+                              className="h-2.5 w-2.5 rounded-sm"
+                              style={{ backgroundColor: 'rgba(30, 41, 59, 0.6)' }}
+                            />
+                            ~0 Uncorrelated
+                          </span>
+                          <span className="inline-flex items-center gap-1">
+                            <span
+                              className="h-2.5 w-2.5 rounded-sm"
+                              style={{ backgroundColor: 'rgba(234, 88, 12, 0.68)' }}
+                            />
+                            +1.0 Together
+                          </span>
+                        </div>
+                      </div>
+                    )}
                 </>
               )}
             </div>
