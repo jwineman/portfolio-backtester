@@ -1962,3 +1962,75 @@ fn run_portfolio_backtest_with_empty_catalog_omits_benchmarks_and_static_expense
     assert!(resp.benchmarks.is_empty());
     assert_eq!(resp.portfolio.expense_ratio_pct, None);
 }
+
+#[test]
+fn tactical_rule_signal_ticker_does_not_truncate_backtest_window() {
+    use crate::models::TrendRebalanceFreq;
+    use crate::portfolio::{AllocationTarget, PortfolioSlice};
+    use crate::strategy::{ComparisonOp, Strategy, TacticalCombinator, TacticalCondition};
+
+    let mut map = HashMap::new();
+    map.insert(
+        "SPY".to_string(),
+        make_bars(&[
+            ("2024-01-02", 100.0),
+            ("2024-01-03", 101.0),
+            ("2024-01-04", 102.0),
+            ("2024-01-05", 103.0),
+        ]),
+    );
+    // Signal-only ticker `^VIX` starts 2 days later and jumps above 30 on the last day.
+    map.insert(
+        "^VIX".to_string(),
+        make_bars(&[("2024-01-04", 15.0), ("2024-01-05", 35.0)]),
+    );
+    let md = MarketData::from_bars(map);
+
+    let portfolio = Portfolio {
+        name: "SPY Tactical".to_string(),
+        slices: vec![PortfolioSlice {
+            target: AllocationTarget::Ticker {
+                symbol: "SPY".to_string(),
+            },
+            weight: 100.0,
+        }],
+        strategies: vec![Strategy::TacticalRule {
+            name: "VIX Guard".to_string(),
+            combinator: TacticalCombinator::All,
+            conditions: vec![TacticalCondition::TickerLevel {
+                ticker: "^VIX".to_string(),
+                op: ComparisonOp::Lt,
+                threshold: 30.0,
+            }],
+            check_frequency: TrendRebalanceFreq::Daily,
+            cash_ticker: None,
+        }],
+    };
+    let req = BacktestRequest {
+        portfolio,
+        initial_capital: 10_000.0,
+        risk_free_rate: RiskFreeRate::Fixed { rate_pct: 0.0 },
+        align_to_benchmarks: false,
+        include_benchmarks: false,
+        start_date: None,
+        end_date: None,
+        price_feeds: std::collections::BTreeMap::new(),
+    };
+    let spec = validate_portfolio_request(&req).expect("valid req");
+    assert_eq!(req.required_tickers(&spec), vec!["SPY", "^VIX"]);
+
+    let rf = RiskFreeSchedule::from_rate(req.risk_free_rate, None);
+    let resp = run_portfolio_backtest_with_catalog(&req, spec, rf, &md, &AssetCatalog::empty())
+        .expect("backtest succeeds without truncating start date");
+    // Must start on 2024-01-02 (NOT 2024-01-04!)
+    assert_eq!(resp.start_date, "2024-01-02");
+    assert_eq!(resp.end_date, "2024-01-05");
+    // On 2024-01-05, VIX=35 >= 30 triggers risk-off rebalance to cash
+    assert!(resp.portfolio.rebalance_count >= 1);
+    assert!(
+        resp.portfolio
+            .strategy_telemetry
+            .last()
+            .is_some_and(|t| t.gross_exposure_pct < 1.0)
+    );
+}

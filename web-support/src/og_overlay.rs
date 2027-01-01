@@ -68,7 +68,7 @@ fn visual_kind(strategy: &str, metadata: &[StrategyMeta]) -> VisualKind {
         return match meta.kind {
             StrategyKind::VolatilityTargeting => VisualKind::VolTargeting,
             StrategyKind::RiskParity => VisualKind::RiskParity,
-            StrategyKind::TrendFollowing => VisualKind::TrendFollowing,
+            StrategyKind::TrendFollowing | StrategyKind::TacticalRule => VisualKind::TrendFollowing,
             _ => VisualKind::Discrete,
         };
     }

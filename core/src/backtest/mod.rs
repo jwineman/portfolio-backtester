@@ -474,6 +474,30 @@ pub fn run_portfolio_backtest_with_catalog_and_cpi(
         table_entries.push((ticker.clone(), vec, val_vec));
     }
 
+    // Load signal-only tickers (e.g. `^VIX` or a younger ETF used in a Tactical Rule) into the
+    // PriceTable without adding them to `portfolio_date_sets` or truncating portfolio history.
+    // Missing dates or unavailable tickers are represented as NaN so predicates evaluate to
+    // neutral risk-on (`true`).
+    let leaf_set: HashSet<&str> = leaf_tickers.iter().map(String::as_str).collect();
+    for ticker in spec.signal_tickers() {
+        if leaf_set.contains(ticker.as_str()) {
+            continue;
+        }
+        let Some(bars) = bars_by_ticker.get(&ticker) else {
+            continue;
+        };
+        let mut map = HashMap::with_capacity(bars.len());
+        for bar in bars {
+            map.insert(bar.date.as_str(), bar.adj_close);
+        }
+        let vec: Vec<f64> = all_dates
+            .iter()
+            .map(|d| map.get(d.as_str()).copied().unwrap_or(f64::NAN))
+            .collect();
+        let val_vec = vec![f64::NAN; all_dates.len()];
+        table_entries.push((ticker, vec, val_vec));
+    }
+
     let price_table = PriceTable::new(all_naive_dates, table_entries);
     let p0 = price_table.day_valuation_map(sim_start_idx);
     let cpi_scale: Option<Vec<f64>> =

@@ -85,6 +85,11 @@ impl BacktestRequest {
                 tickers.push(ticker);
             }
         }
+        for ticker in validated_portfolio.signal_tickers() {
+            if seen.insert(ticker.clone()) {
+                tickers.push(ticker);
+            }
+        }
         if self.include_benchmarks {
             for bench in all_benchmark_tickers() {
                 if seen.insert(bench.to_string()) {

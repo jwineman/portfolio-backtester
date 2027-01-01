@@ -17,6 +17,7 @@ import { RebalanceForm } from './strategy-forms/RebalanceForm';
 import { RiskParityForm } from './strategy-forms/RiskParityForm';
 import type { StrategySubFormProps } from './strategy-forms/StrategyFormFrame';
 import { TaxDragForm } from './strategy-forms/TaxDragForm';
+import { TacticalRuleForm } from './strategy-forms/TacticalRuleForm';
 import { TrendFollowingForm } from './strategy-forms/TrendFollowingForm';
 import { VolTargetForm } from './strategy-forms/VolTargetForm';
 
@@ -31,6 +32,7 @@ type StrategyCategory =
   | 'rebalance'
   | 'risk_parity'
   | 'trend_following'
+  | 'tactical_rule'
   | 'volatility_targeting'
   | 'leverage'
   | 'dca'
@@ -43,6 +45,7 @@ const STRATEGY_CATEGORIES: ReadonlyArray<{ value: StrategyCategory; label: strin
   { value: 'rebalance', label: 'Rebalance' },
   { value: 'risk_parity', label: 'Risk Parity' },
   { value: 'trend_following', label: 'Trend Following' },
+  { value: 'tactical_rule', label: 'Tactical Rule' },
   { value: 'volatility_targeting', label: 'Volatility Targeting' },
   { value: 'leverage', label: 'Leverage' },
   { value: 'dca', label: 'DCA (In / Out)' },
@@ -56,6 +59,7 @@ const STRATEGY_FORM_REGISTRY: Readonly<Record<StrategyCategory, ComponentType<St
   rebalance: RebalanceForm,
   risk_parity: RiskParityForm,
   trend_following: TrendFollowingForm,
+  tactical_rule: TacticalRuleForm,
   volatility_targeting: VolTargetForm,
   leverage: LeverageForm,
   dca: DcaForm,

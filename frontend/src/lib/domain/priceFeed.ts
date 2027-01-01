@@ -281,7 +281,7 @@ function validateBackfillPortfolioTree(
   if (portfolio.strategies) {
     for (const strategy of portfolio.strategies) {
       if (
-        strategy.kind === 'trend_following' &&
+        (strategy.kind === 'trend_following' || strategy.kind === 'tactical_rule') &&
         strategy.cash_ticker !== undefined &&
         strategy.cash_ticker !== null &&
         strategy.cash_ticker.trim().length > 0 &&
@@ -407,7 +407,7 @@ function collectLeafTickersInto(portfolio: Portfolio, out: Set<string>): void {
   if (portfolio.strategies) {
     for (const strategy of portfolio.strategies) {
       if (
-        strategy.kind === 'trend_following' &&
+        (strategy.kind === 'trend_following' || strategy.kind === 'tactical_rule') &&
         strategy.cash_ticker &&
         strategy.cash_ticker.trim().length > 0
       ) {

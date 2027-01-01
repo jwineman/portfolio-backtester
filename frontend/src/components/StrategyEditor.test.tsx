@@ -470,4 +470,33 @@ describe('StrategyEditor deterministic strategy names', () => {
       mode: { mode: 'asset', ticker: 'SGOV' },
     });
   });
+
+  it('creates a multi-condition Tactical Rule strategy with combinator and risk-off ticker', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+
+    render(<StrategyEditor strategies={[]} onSaveStrategy={onSave} />);
+
+    await user.selectOptions(screen.getByLabelText(/strategy type/i), 'tactical_rule');
+    // Default row 1 is SPY > SMA(200)
+    await user.click(screen.getByRole('button', { name: /add condition/i }));
+    // Row 2 defaults to ^VIX < 30
+    await user.click(screen.getByRole('button', { name: /any \(or\)/i }));
+    await user.type(screen.getByLabelText(/risk-off ticker/i), 'bil');
+
+    expect(screen.getByText('Tactical: SPY > SMA(200) OR ^VIX < 30 → BIL')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /save strategy/i }));
+
+    expect(onSave).toHaveBeenLastCalledWith({
+      kind: 'tactical_rule',
+      name: 'Tactical: SPY > SMA(200) OR ^VIX < 30 → BIL',
+      combinator: 'any',
+      conditions: [
+        { type: 'price_vs_sma', ticker: 'SPY', lookback_days: 200, op: 'gt' },
+        { type: 'ticker_level', ticker: '^VIX', op: 'lt', threshold: 30 },
+      ],
+      check_frequency: 'weekly',
+      cash_ticker: 'BIL',
+    });
+  });
 });

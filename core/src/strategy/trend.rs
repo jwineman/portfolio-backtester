@@ -98,6 +98,24 @@ fn apply_trend_node(
         }
     }
 
+    if route_unallocated_exposure(portfolio, ctx, active_sum, cash_ticker, cash_ticker_id) {
+        changed = true;
+    }
+
+    changed
+}
+
+/// Routes any unallocated portfolio weight (`1.0 - active_sum`) into `cash_ticker` (creating or
+/// updating a synthetic zero-base-weight parking slice when needed) or into `cash_target_weight`.
+/// Shared by `TrendFollowing` and `TacticalRule`.
+pub(super) fn route_unallocated_exposure(
+    portfolio: &mut Account,
+    ctx: &MarketContext<'_>,
+    active_sum: f64,
+    cash_ticker: Option<&str>,
+    cash_ticker_id: Option<TickerId>,
+) -> bool {
+    let mut changed = false;
     let unallocated = (1.0 - active_sum).clamp(0.0, 1.0);
 
     if let Some(cash_sym) = cash_ticker {
