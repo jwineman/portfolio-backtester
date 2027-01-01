@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import {
   computeAnnualReturnsTable,
+  computeMonthlyReturnsCalendar,
   computeReturnDistribution,
   computeReturnsQuilt,
   extractPeriodReturns,
@@ -30,7 +31,39 @@ interface ReturnsAnalysisCardProps {
   className?: string;
 }
 
-type AnalysisMode = 'table' | 'quilt' | 'distribution';
+type AnalysisMode = 'table' | 'quilt' | 'monthly' | 'distribution';
+
+const MONTH_LABELS = [
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
+] as const;
+
+function getReturnCellTone(value: number, midThreshold = 0.04, strongThreshold = 0.08): string {
+  if (Math.abs(value) < 0.0005) return 'bg-slate-800/30 text-slate-300';
+  if (value > 0) {
+    if (value >= strongThreshold) return 'bg-emerald-500/30 text-emerald-100';
+    if (value >= midThreshold) return 'bg-emerald-500/20 text-emerald-200';
+    return 'bg-emerald-500/10 text-emerald-300';
+  }
+  if (value <= -strongThreshold) return 'bg-rose-500/30 text-rose-100';
+  if (value <= -midThreshold) return 'bg-rose-500/20 text-rose-200';
+  return 'bg-rose-500/10 text-rose-300';
+}
+
+function formatGridPct(value: number, decimals = 1): string {
+  const normalized = Math.abs(value) < 0.5 * 10 ** -(decimals + 2) ? 0 : value;
+  return formatPct(normalized, decimals, true);
+}
 
 const FREQUENCY_OPTIONS: ReadonlyArray<{
   value: DistributionFrequency;
@@ -197,6 +230,11 @@ export function ReturnsAnalysisCard({
     [data.series, visibleTickers]
   );
 
+  const monthlyRows = useMemo(
+    () => (activeEntry ? computeMonthlyReturnsCalendar(data.series, activeEntry.ticker) : []),
+    [activeEntry, data.series]
+  );
+
   const distribution = useMemo(() => {
     if (!activeEntry) return null;
     const returns = extractPeriodReturns(data.series, activeEntry.ticker, frequency);
@@ -224,7 +262,7 @@ export function ReturnsAnalysisCard({
             Returns Analysis
           </h3>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            Annual returns table, ranking quilt, and return distribution
+            Annual returns table, ranking quilt, monthly grid, and return distribution
           </p>
         </div>
         <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-300">
@@ -263,6 +301,7 @@ export function ReturnsAnalysisCard({
                     [
                       { id: 'table', label: 'Annual Table' },
                       { id: 'quilt', label: 'Returns Quilt' },
+                      { id: 'monthly', label: 'Monthly Grid' },
                       { id: 'distribution', label: 'Distribution' },
                     ] as const
                   ).map((tab) => (
@@ -282,6 +321,22 @@ export function ReturnsAnalysisCard({
                     </button>
                   ))}
                 </div>
+
+                {mode === 'monthly' && activeEntry && (
+                  <span className="inline-flex items-center gap-1.5 rounded-md border border-slate-800 bg-slate-900/80 px-2 py-1 font-mono text-[11px] text-slate-200">
+                    <span
+                      className="h-2 w-2 shrink-0 rounded-full"
+                      style={{
+                        backgroundColor: entryColors.get(activeEntry.ticker) ?? '#94a3b8',
+                      }}
+                      aria-hidden="true"
+                    />
+                    <span className="max-w-[180px] truncate">{activeEntry.label}</span>
+                    {monthlyRows.length > 0 && (
+                      <span className="text-slate-500">· {monthlyRows.length} yrs</span>
+                    )}
+                  </span>
+                )}
 
                 {mode === 'distribution' && activeEntry && (
                   <div className="flex flex-wrap items-center gap-2">
@@ -477,6 +532,79 @@ export function ReturnsAnalysisCard({
                         </div>
                       ))}
                     </div>
+                  </div>
+                ))}
+
+              {mode === 'monthly' &&
+                (monthlyRows.length === 0 || !activeEntry ? (
+                  <div className="flex h-[140px] items-center justify-center text-xs text-slate-400">
+                    Not enough data in this window to build a monthly returns grid.
+                  </div>
+                ) : (
+                  <div className="max-h-[380px] overflow-auto rounded-lg border border-slate-800/70">
+                    <table
+                      aria-label="Monthly returns calendar"
+                      className="w-full min-w-[780px] border-separate border-spacing-px bg-slate-900/50 text-center text-xs"
+                    >
+                      <thead className="sticky top-0 z-10 bg-slate-950/95 backdrop-blur">
+                        <tr className="text-[10px] font-semibold tracking-wider text-slate-400 uppercase">
+                          <th className="sticky left-0 z-20 bg-slate-950/95 px-2.5 py-2 text-left">
+                            Year
+                          </th>
+                          {MONTH_LABELS.map((month) => (
+                            <th key={month} className="min-w-[54px] px-1.5 py-2">
+                              {month}
+                            </th>
+                          ))}
+                          <th className="min-w-[66px] border-l border-slate-800/80 px-2 py-2 text-slate-200">
+                            YTD
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="font-mono text-[11px]">
+                        {monthlyRows.map((row) => (
+                          <tr key={row.year}>
+                            <th
+                              scope="row"
+                              className="sticky left-0 z-10 whitespace-nowrap bg-slate-950/95 px-2.5 py-2 text-left font-semibold text-slate-200"
+                            >
+                              {row.year}
+                            </th>
+                            {row.months.map((val, monthIdx) => (
+                              <td
+                                key={MONTH_LABELS[monthIdx]}
+                                title={
+                                  val !== null
+                                    ? `${row.year} ${MONTH_LABELS[monthIdx]} · ${activeEntry.label}: ${formatPct(val, 2, true)}`
+                                    : undefined
+                                }
+                                className={`tabular-nums px-1.5 py-2 ${
+                                  val === null
+                                    ? 'bg-slate-950/50 text-slate-600'
+                                    : `${getReturnCellTone(val)} font-medium`
+                                }`}
+                              >
+                                {val === null ? '—' : formatGridPct(val)}
+                              </td>
+                            ))}
+                            <td
+                              title={
+                                row.ytd !== null
+                                  ? `${row.year} YTD · ${activeEntry.label}: ${formatPct(row.ytd, 2, true)}`
+                                  : undefined
+                              }
+                              className={`tabular-nums border-l border-slate-800/80 px-2 py-2 font-bold ${
+                                row.ytd === null
+                                  ? 'bg-slate-950/50 text-slate-600'
+                                  : getReturnCellTone(row.ytd, 0.12, 0.24)
+                              }`}
+                            >
+                              {row.ytd === null ? '—' : formatGridPct(row.ytd)}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   </div>
                 ))}
 

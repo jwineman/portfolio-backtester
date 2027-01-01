@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   computeAnnualReturnsTable,
+  computeMonthlyReturnsCalendar,
   computeReturnDistribution,
   computeReturnsQuilt,
   extractPeriodReturns,
@@ -77,6 +78,93 @@ describe('computeReturnsQuilt', () => {
     expect(quilt.cagrRanked.map((c) => c.ticker)).toEqual(['A', 'B']);
     expect(quilt.avgYearRanked.map((c) => c.ticker)).toEqual(['A', 'B']);
     expect(quilt.medianYearRanked.map((c) => c.ticker)).toEqual(['A', 'B']);
+  });
+});
+
+describe('computeMonthlyReturnsCalendar', () => {
+  it('returns empty array when series has insufficient data or missing ticker', () => {
+    expect(computeMonthlyReturnsCalendar([], 'A')).toEqual([]);
+    expect(
+      computeMonthlyReturnsCalendar([{ date: '2024-01-02', benchmarks: { A: 100 } }], 'A')
+    ).toEqual([]);
+    expect(
+      computeMonthlyReturnsCalendar(
+        [
+          { date: '2024-01-02', benchmarks: { A: 100 } },
+          { date: '2024-01-31', benchmarks: { A: 105 } },
+        ],
+        'MISSING'
+      )
+    ).toEqual([]);
+  });
+
+  it('groups month-end closes into Jan-Dec rows and chains YTD from opening or prior year-end close', () => {
+    const series = [
+      // Opening year starts mid-October with multiple observations in Oct
+      { date: '2023-10-10', benchmarks: { A: 100 } },
+      { date: '2023-10-31', benchmarks: { A: 102 } }, // Oct: +2%
+      { date: '2023-11-15', benchmarks: { A: 99 } }, // mid-month ignored
+      { date: '2023-11-30', benchmarks: { A: 107.1 } }, // Nov: +5%
+      { date: '2023-12-29', benchmarks: { A: 96.39 } }, // Dec: -10% (YTD: -3.61%)
+      // Full next year chained from 2023-12-29 close (96.39)
+      { date: '2024-01-15', benchmarks: { A: 98 } }, // mid-month ignored
+      { date: '2024-01-31', benchmarks: { A: 106.029 } }, // Jan: +10%
+      { date: '2024-02-29', benchmarks: { A: 100.72755 } }, // Feb: -5%
+      { date: '2024-03-29', benchmarks: { A: 120.87306 } }, // Mar: +20% (YTD: +25.4%)
+    ];
+
+    const rows = computeMonthlyReturnsCalendar(series, 'A');
+    expect(rows).toHaveLength(2);
+
+    expect(rows[0].year).toBe('2023');
+    expect(rows[0].months).toHaveLength(12);
+    expect(rows[0].months.slice(0, 9)).toEqual(Array(9).fill(null));
+    expect(rows[0].months[9]).toBeCloseTo(0.02, 6);
+    expect(rows[0].months[10]).toBeCloseTo(0.05, 6);
+    expect(rows[0].months[11]).toBeCloseTo(-0.1, 6);
+    expect(rows[0].ytd).toBeCloseTo(96.39 / 100 - 1, 6);
+
+    expect(rows[1].year).toBe('2024');
+    expect(rows[1].months).toHaveLength(12);
+    expect(rows[1].months[0]).toBeCloseTo(0.1, 6);
+    expect(rows[1].months[1]).toBeCloseTo(-0.05, 6);
+    expect(rows[1].months[2]).toBeCloseTo(0.2, 6);
+    expect(rows[1].months.slice(3)).toEqual(Array(9).fill(null));
+    expect(rows[1].ytd).toBeCloseTo(1.1 * 0.95 * 1.2 - 1, 6);
+  });
+
+  it('uses a single-observation opening year purely as baseline for the following year', () => {
+    const series = [
+      { date: '2023-12-29', benchmarks: { A: 100 } },
+      { date: '2024-01-31', benchmarks: { A: 108 } },
+      { date: '2024-02-29', benchmarks: { A: 102.6 } },
+    ];
+
+    const rows = computeMonthlyReturnsCalendar(series, 'A');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].year).toBe('2024');
+    expect(rows[0].months[0]).toBeCloseTo(0.08, 6);
+    expect(rows[0].months[1]).toBeCloseTo(-0.05, 6);
+    expect(rows[0].months[2]).toBeNull();
+    expect(rows[0].ytd).toBeCloseTo(0.026, 6);
+  });
+
+  it('handles sparse months while preserving YTD compounding across non-null months', () => {
+    const series = [
+      { date: '2022-01-03', benchmarks: { A: 10000 } },
+      { date: '2022-03-31', benchmarks: { A: 9800 } },
+      { date: '2022-06-30', benchmarks: { A: 9200 } },
+      { date: '2022-12-30', benchmarks: { A: 9400 } },
+    ];
+
+    const rows = computeMonthlyReturnsCalendar(series, 'A');
+    expect(rows).toHaveLength(1);
+    expect(rows[0].months[0]).toBeNull(); // single observation in Jan sets baseline
+    expect(rows[0].months[1]).toBeNull();
+    expect(rows[0].months[2]).toBeCloseTo(-0.02, 6);
+    expect(rows[0].months[5]).toBeCloseTo(9200 / 9800 - 1, 6);
+    expect(rows[0].months[11]).toBeCloseTo(9400 / 9200 - 1, 6);
+    expect(rows[0].ytd).toBeCloseTo(-0.06, 6);
   });
 });
 
