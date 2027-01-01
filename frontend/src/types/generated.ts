@@ -67,7 +67,9 @@ export type InceptionMode = "common_start" | "available_slices";
 
 export type BackfillSource = { "kind": "ticker", symbol: string, } | { "kind": "stored_index", symbol: string, } | { "kind": "portfolio", portfolio: Portfolio, inception_mode?: InceptionMode, };
 
-export type PriceFeedRule = { "kind": "direct" } | { "kind": "proxy", source_symbol: string, label?: string, fee_drag_bps?: number, } | { "kind": "stitch", source: BackfillSource, label: string, fee_drag_bps: number, boundary: SpliceBoundary, } | { "kind": "date_switch", prior: BackfillSource, after: BackfillSource, switch_date: string, label?: string, fee_drag_bps?: number, };
+export type TreasuryMaturity = "3m" | "1y" | "2y" | "5y" | "7y" | "10y" | "20y" | "30y";
+
+export type PriceFeedRule = { "kind": "direct" } | { "kind": "proxy", source_symbol: string, label?: string, fee_drag_bps?: number, } | { "kind": "stitch", source: BackfillSource, label: string, fee_drag_bps: number, boundary: SpliceBoundary, } | { "kind": "date_switch", prior: BackfillSource, after: BackfillSource, switch_date: string, label?: string, fee_drag_bps?: number, } | { "kind": "treasury_sim", maturity: TreasuryMaturity, fee_drag_bps?: number, label?: string, };
 
 export type BacktestRequest = { portfolio: Portfolio, initial_capital: number, risk_free_rate: RiskFreeRate, align_to_benchmarks: boolean, include_benchmarks?: boolean, start_date: string | null, end_date: string | null, price_feeds?: { [key in string]?: PriceFeedRule }, };
 

@@ -1,6 +1,7 @@
 //! Append-only daily bar freshness checks, tail-refresh overlap windows, and corporate-action
 //! split/dividend splice verification.
 
+use super::treasury::{FRED_TREASURY_REFRESH_COOLDOWN_SECS, is_fred_treasury_store_symbol};
 use crate::backtest::RISK_FREE_RATE_TICKER;
 use crate::models::{DailyBar, PriceSeries};
 use crate::onchain::{parse_canonical_onchain, parse_defillama_coingecko_id};
@@ -56,6 +57,13 @@ pub fn expected_latest_session_date(symbol: &str, now_unix_secs: i64) -> Option<
 #[must_use]
 pub fn tail_refresh_start_ts(series: &PriceSeries, now_unix_secs: i64) -> Option<i64> {
     let symbol = series.metadata.symbol.as_str();
+    if is_fred_treasury_store_symbol(symbol) {
+        if series.bars.is_empty() {
+            return Some(0);
+        }
+        let elapsed = now_unix_secs.saturating_sub(series.metadata.last_synced_at);
+        return (elapsed >= FRED_TREASURY_REFRESH_COOLDOWN_SECS).then_some(0);
+    }
     if symbol.starts_with("IDX-") || series.bars.is_empty() {
         return None;
     }

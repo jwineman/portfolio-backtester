@@ -401,6 +401,10 @@ function formatPriceFeedRule(rule: PriceFeedRule): string {
       const feeText = rule.fee_drag_bps ? `, ${rule.fee_drag_bps} bps prior fee adj` : '';
       return `date_switch ${legText(rule.prior)} -> ${legText(rule.after)} on ${rule.switch_date}${feeText}${rule.label ? ` (${rule.label})` : ''}`;
     }
+    case 'treasury_sim': {
+      const feeText = rule.fee_drag_bps ? `, ${rule.fee_drag_bps} bps fee adj` : '';
+      return `treasury_sim ${rule.maturity}${feeText}${rule.label ? ` (${rule.label})` : ''}`;
+    }
   }
 }
 

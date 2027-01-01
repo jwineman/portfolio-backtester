@@ -10,8 +10,8 @@ use crate::error::BacktestError;
 use crate::fees::resolve_expense_ratio_with_map;
 use crate::market_data::{
     Backfill, BackfillSource, DateSwitchRule, InceptionMode, PriceFeedRule, PriceSource,
-    SpliceBoundary, dbmf_backfill_portfolio, gde_backfill_portfolio, rsbt_backfill_portfolio,
-    rsst_backfill_portfolio,
+    SpliceBoundary, TreasurySimRule, dbmf_backfill_portfolio, gde_backfill_portfolio,
+    rsbt_backfill_portfolio, rsst_backfill_portfolio,
 };
 use crate::portfolio::Portfolio;
 use crate::yahoo_parse::normalize_ticker;
@@ -167,6 +167,7 @@ pub struct AssetCatalog {
     proxies: BTreeMap<String, ProxyRule>,
     backfills: BTreeMap<String, Backfill>,
     date_switches: BTreeMap<String, DateSwitchRule>,
+    treasury_sims: BTreeMap<String, TreasurySimRule>,
     direct_overrides: BTreeSet<String>,
     benchmarks: Vec<BenchmarkDef>,
     expense_ratios: BTreeMap<String, f64>,
@@ -180,6 +181,7 @@ impl AssetCatalog {
             proxies: BTreeMap::new(),
             backfills: BTreeMap::new(),
             date_switches: BTreeMap::new(),
+            treasury_sims: BTreeMap::new(),
             direct_overrides: BTreeSet::new(),
             benchmarks: Vec::new(),
             expense_ratios: BTreeMap::new(),
@@ -187,14 +189,31 @@ impl AssetCatalog {
     }
 
     /// Forces `logical_symbol` to load strictly from its raw live market feed (removing any
-    /// proxy/backfill/date-switch and suppressing automatic on-chain DefiLlama stitching).
+    /// proxy/backfill/date-switch/treasury-sim and suppressing automatic on-chain DefiLlama stitching).
     #[must_use]
     pub fn with_direct(mut self, logical_symbol: impl Into<String>) -> Self {
         let sym = logical_symbol.into();
         self.proxies.remove(&sym);
         self.backfills.remove(&sym);
         self.date_switches.remove(&sym);
+        self.treasury_sims.remove(&sym);
         self.direct_overrides.insert(sym);
+        self
+    }
+
+    /// Registers a constant-maturity Treasury bond simulator rule for `logical_symbol`.
+    #[must_use]
+    pub fn with_treasury_sim(
+        mut self,
+        logical_symbol: impl Into<String>,
+        rule: TreasurySimRule,
+    ) -> Self {
+        let sym = logical_symbol.into();
+        self.proxies.remove(&sym);
+        self.backfills.remove(&sym);
+        self.date_switches.remove(&sym);
+        self.direct_overrides.remove(&sym);
+        self.treasury_sims.insert(sym, rule);
         self
     }
 
@@ -221,6 +240,7 @@ impl AssetCatalog {
         let sym = logical_symbol.into();
         self.backfills.remove(&sym);
         self.date_switches.remove(&sym);
+        self.treasury_sims.remove(&sym);
         self.direct_overrides.remove(&sym);
         self.proxies.insert(
             sym,
@@ -243,6 +263,7 @@ impl AssetCatalog {
         let sym = logical_symbol.into();
         self.proxies.remove(&sym);
         self.backfills.remove(&sym);
+        self.treasury_sims.remove(&sym);
         self.direct_overrides.remove(&sym);
         self.date_switches.insert(sym, rule);
         self
@@ -402,6 +423,16 @@ impl AssetCatalog {
                 },
             );
         }
+        for (sym, rule) in &self.treasury_sims {
+            out.insert(
+                sym.clone(),
+                PriceFeedRule::TreasurySim {
+                    maturity: rule.maturity,
+                    fee_drag_bps: rule.fee_drag_bps,
+                    label: Some(rule.label.clone()),
+                },
+            );
+        }
         for sym in &self.direct_overrides {
             out.insert(sym.clone(), PriceFeedRule::Direct);
         }
@@ -529,6 +560,26 @@ impl AssetCatalog {
                         },
                     );
                 }
+                PriceFeedRule::TreasurySim {
+                    maturity,
+                    fee_drag_bps,
+                    label,
+                } => {
+                    validate_fee_drag_bps(&target, *fee_drag_bps)?;
+                    let default_label = maturity.label().to_string();
+                    let clean_label = label
+                        .as_deref()
+                        .map(|l| sanitize_rule_label(l, &default_label))
+                        .unwrap_or(default_label);
+                    self = self.with_treasury_sim(
+                        target,
+                        TreasurySimRule {
+                            maturity: *maturity,
+                            fee_drag_bps: *fee_drag_bps,
+                            label: clean_label,
+                        },
+                    );
+                }
             }
         }
 
@@ -627,6 +678,9 @@ impl AssetCatalog {
                 label: proxy.label.clone(),
                 fee_drag_bps: proxy.fee_drag_bps,
             };
+        }
+        if let Some(sim) = self.treasury_sims.get(symbol) {
+            return PriceSource::TreasurySim(sim.clone());
         }
         if let Some(switch) = self.date_switches.get(symbol) {
             return PriceSource::DateSwitch(switch.clone());

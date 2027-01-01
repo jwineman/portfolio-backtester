@@ -3,6 +3,7 @@
 //! parameterized by an injected [`AssetCatalog`].
 
 use super::source::{BackfillSource, InceptionMode, PriceSource, SpliceBoundary};
+use super::treasury::simulate_constant_maturity_treasury;
 use super::{DataStore, MarketData};
 use crate::backtest::{
     RISK_FREE_RATE_TICKER, RiskFreeSchedule, run_portfolio_backtest_with_catalog,
@@ -92,6 +93,7 @@ fn collect_source_symbols_recursive(
             collect_backfill_deps(&rule.prior, catalog, depth, visiting, best_depth, seen, out);
             collect_backfill_deps(&rule.after, catalog, depth, visiting, best_depth, seen, out);
         }
+        PriceSource::TreasurySim(_) => {}
         PriceSource::Live { backfill: None, .. } => {}
     }
 
@@ -212,6 +214,7 @@ fn collect_backfill_index_symbols_recursive(
             collect_index_deps(&rule.prior, catalog, depth, visiting, best_depth, seen, out);
             collect_index_deps(&rule.after, catalog, depth, visiting, best_depth, seen, out);
         }
+        PriceSource::TreasurySim(_) => {}
         PriceSource::Live { backfill: None, .. } => {}
     }
 
@@ -457,6 +460,17 @@ fn resolve_ticker_bars_recursive(
 
     let source = catalog.resolve_price_source(ticker);
     let resolved = match source {
+        PriceSource::TreasurySim(rule) => {
+            series_by_source
+                .get(rule.maturity.store_symbol())
+                .map(|(series, _)| {
+                    simulate_constant_maturity_treasury(
+                        &series.bars,
+                        rule.maturity,
+                        rule.fee_drag_bps,
+                    )
+                })
+        }
         PriceSource::DateSwitch(rule) => {
             let resolve_leg = |leg: &BackfillSource,
                                key: String,

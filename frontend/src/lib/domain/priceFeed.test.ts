@@ -370,5 +370,22 @@ describe('priceFeed domain & DefiLlama ticker normalization', () => {
     if (!cyclic.ok) {
       expect(cyclic.error).toContain('Cyclic');
     }
+
+    const simRes = validatePriceFeedOverride({}, 'UST10SIM', {
+      kind: 'treasury_sim',
+      maturity: '10y',
+      fee_drag_bps: 15,
+      label: '10Y Treasury',
+    });
+    expect(simRes.ok).toBe(true);
+    if (simRes.ok) {
+      expect(simRes.normalizedRule).toEqual({
+        kind: 'treasury_sim',
+        maturity: '10y',
+        fee_drag_bps: 15,
+        label: '10Y Treasury',
+      });
+      expect(formatPriceFeedSummary(simRes.normalizedRule)).toContain('10Y Treasury (DGS10)');
+    }
   });
 });
