@@ -760,8 +760,8 @@ export function BacktestWorkspaceProvider({ children }: { readonly children: Rea
       backtestKey: outcome.backtestKey,
       benchmarkTicker: outcome.benchmarkTicker,
     });
-    if (ui.backtestTab !== 'chart') {
-      navigateToBacktestTab('chart');
+    if (ui.backtestTab !== 'overview') {
+      navigateToBacktestTab('overview');
     }
 
     document
@@ -1150,6 +1150,7 @@ export function BacktestWorkspaceProvider({ children }: { readonly children: Rea
             limitingTicker: snap.limiting_ticker ?? bt.portfolio.name,
             seriesLabel:
               commonView?.entries.find((e) => e.ticker === key)?.label ?? formatBacktestLabel(bt),
+            seriesKey: key,
             isFocused: snap === focusedSnap,
           });
         }
@@ -1160,6 +1161,7 @@ export function BacktestWorkspaceProvider({ children }: { readonly children: Rea
             startDate: bench.start_date,
             limitingTicker: bench.ticker,
             seriesLabel: bench.label,
+            seriesKey: bench.ticker,
             isFocused: false,
           });
         }

@@ -67,15 +67,22 @@ describe('parseChartUrlState', () => {
     expect(pathForPage('portfolios')).toBe('/portfolios');
     expect(pathForPage('strategies')).toBe('/strategies');
 
-    expect(parseBacktestTabFromPathname('/')).toBe('chart');
-    expect(parseBacktestTabFromPathname('/backtest')).toBe('chart');
-    expect(parseBacktestTabFromPathname('/backtest/chart')).toBe('chart');
-    expect(parseBacktestTabFromPathname('/backtest/chart/')).toBe('chart');
-    expect(parseBacktestTabFromPathname('/backtest/data')).toBe('data');
-    expect(parseBacktestTabFromPathname('/backtest/DATA/')).toBe('data');
+    expect(parseBacktestTabFromPathname('/')).toBe('overview');
+    expect(parseBacktestTabFromPathname('/backtest')).toBe('overview');
+    expect(parseBacktestTabFromPathname('/backtest/chart')).toBe('overview');
+    expect(parseBacktestTabFromPathname('/backtest/chart/')).toBe('overview');
+    expect(parseBacktestTabFromPathname('/backtest/returns')).toBe('returns');
+    expect(parseBacktestTabFromPathname('/backtest/risk')).toBe('risk');
+    expect(parseBacktestTabFromPathname('/backtest/data')).toBe('risk');
+    expect(parseBacktestTabFromPathname('/backtest/DATA/')).toBe('risk');
+    expect(parseBacktestTabFromPathname('/backtest/tools')).toBe('tools');
+    expect(parseBacktestTabFromPathname('/backtest/planning')).toBe('planning');
 
-    expect(pathForBacktestTab('chart')).toBe('/backtest/chart');
-    expect(pathForBacktestTab('data')).toBe('/backtest/data');
+    expect(pathForBacktestTab('overview')).toBe('/backtest/chart');
+    expect(pathForBacktestTab('returns')).toBe('/backtest/returns');
+    expect(pathForBacktestTab('risk')).toBe('/backtest/risk');
+    expect(pathForBacktestTab('tools')).toBe('/backtest/tools');
+    expect(pathForBacktestTab('planning')).toBe('/backtest/planning');
   });
 });
 

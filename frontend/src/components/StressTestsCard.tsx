@@ -22,6 +22,7 @@ interface StressTestsCardProps {
   data: CommonBacktestView;
   hidden: Record<string, boolean>;
   className?: string;
+  defaultExpanded?: boolean;
 }
 
 interface TooltipEntry {
@@ -93,8 +94,13 @@ function formatAxisDate(dateStr: string, spanYears: boolean): string {
   return spanYears ? dateStr.slice(0, 7) : dateStr.slice(5);
 }
 
-export function StressTestsCard({ data, hidden, className = '' }: StressTestsCardProps) {
-  const [expanded, setExpanded] = useState(false);
+export function StressTestsCard({
+  data,
+  hidden,
+  className = '',
+  defaultExpanded = false,
+}: StressTestsCardProps) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
   const [showUnavailable, setShowUnavailable] = useState(false);
   const [selectedRegimeId, setSelectedRegimeId] = useState<string | null>(null);
 

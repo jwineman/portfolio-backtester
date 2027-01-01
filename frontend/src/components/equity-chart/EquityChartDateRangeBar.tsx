@@ -1,7 +1,7 @@
 import { Calendar, RotateCcw } from 'lucide-react';
 import { ISO_DATE_PATTERN } from '../../utils';
 import { DatePicker } from '../DatePicker';
-import { useEquityChart } from './EquityChartContext';
+import { useEquityChart, type ChartDateRangeValue } from './EquityChartContext';
 
 type DateRangePreset = 'YTD' | '1Y' | '3Y' | '5Y' | '10Y' | 'MAX';
 
@@ -25,20 +25,34 @@ function computePresetStartDate(preset: DateRangePreset, maxDate: string): strin
   return `${ty}-${tm}-${td}`;
 }
 
-export function EquityChartDateRangeBar() {
-  const { state, actions } = useEquityChart();
-  const { data, dateRange, availableDateBounds } = state;
-  const { onChangeDateRange } = actions;
+interface DateRangeBarControlProps {
+  startDate: string;
+  endDate: string;
+  tradingDays: number;
+  years: number;
+  dateRange?: ChartDateRangeValue;
+  availableDateBounds?: { minDate: string; maxDate: string };
+  onChangeDateRange: (next: ChartDateRangeValue) => void;
+  className?: string;
+}
 
-  if (!onChangeDateRange) return null;
-
+export function DateRangeBarControl({
+  startDate,
+  endDate,
+  tradingDays,
+  years,
+  dateRange,
+  availableDateBounds,
+  onChangeDateRange,
+  className = 'mt-3',
+}: DateRangeBarControlProps) {
   const hasCustomRange = Boolean(dateRange?.startDate || dateRange?.endDate);
 
   return (
     <div
       role="group"
       aria-label="Chart date range"
-      className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3 py-2"
+      className={`${className} flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-800/80 bg-slate-950/50 px-3 py-2`.trim()}
     >
       <div className="flex flex-wrap items-center gap-1.5">
         <span className="mr-1 inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
@@ -46,7 +60,7 @@ export function EquityChartDateRangeBar() {
           Range
         </span>
         {DATE_RANGE_PRESETS.map((preset) => {
-          const anchorMax = availableDateBounds?.maxDate ?? data.end_date;
+          const anchorMax = availableDateBounds?.maxDate ?? endDate;
           const presetStart = computePresetStartDate(preset, anchorMax);
           const isActive =
             preset === 'MAX'
@@ -81,12 +95,12 @@ export function EquityChartDateRangeBar() {
           <span>From</span>
           <DatePicker
             aria-label="Chart start date"
-            min={availableDateBounds?.minDate ?? data.start_date}
-            max={dateRange?.endDate || availableDateBounds?.maxDate || data.end_date}
-            value={dateRange?.startDate || data.start_date}
-            onChange={(startDate) =>
+            min={availableDateBounds?.minDate ?? startDate}
+            max={dateRange?.endDate || availableDateBounds?.maxDate || endDate}
+            value={dateRange?.startDate || startDate}
+            onChange={(nextStart) =>
               onChangeDateRange({
-                startDate,
+                startDate: nextStart,
                 endDate: dateRange?.endDate ?? '',
               })
             }
@@ -97,13 +111,13 @@ export function EquityChartDateRangeBar() {
           <DatePicker
             aria-label="Chart end date"
             align="right"
-            min={dateRange?.startDate || availableDateBounds?.minDate || data.start_date}
-            max={availableDateBounds?.maxDate ?? data.end_date}
-            value={dateRange?.endDate || data.end_date}
-            onChange={(endDate) =>
+            min={dateRange?.startDate || availableDateBounds?.minDate || startDate}
+            max={availableDateBounds?.maxDate ?? endDate}
+            value={dateRange?.endDate || endDate}
+            onChange={(nextEnd) =>
               onChangeDateRange({
                 startDate: dateRange?.startDate ?? '',
-                endDate,
+                endDate: nextEnd,
               })
             }
           />
@@ -123,10 +137,30 @@ export function EquityChartDateRangeBar() {
           Reset range
         </button>
         <span className="tabular-nums text-[11px] text-slate-400">
-          {data.series.length.toLocaleString()}{' '}
-          {data.series.length === 1 ? 'trading day' : 'trading days'} ({data.years.toFixed(2)} yrs)
+          {tradingDays.toLocaleString()}{' '}
+          {tradingDays === 1 ? 'trading day' : 'trading days'} ({years.toFixed(2)} yrs)
         </span>
       </div>
     </div>
+  );
+}
+
+export function EquityChartDateRangeBar() {
+  const { state, actions } = useEquityChart();
+  const { data, dateRange, availableDateBounds } = state;
+  const { onChangeDateRange } = actions;
+
+  if (!onChangeDateRange) return null;
+
+  return (
+    <DateRangeBarControl
+      startDate={data.start_date}
+      endDate={data.end_date}
+      tradingDays={data.series.length}
+      years={data.years}
+      dateRange={dateRange}
+      availableDateBounds={availableDateBounds}
+      onChangeDateRange={onChangeDateRange}
+    />
   );
 }

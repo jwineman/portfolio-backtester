@@ -15,6 +15,8 @@ interface MetricsTableProps {
   onSelect: (key: string) => void;
   benchmarkTicker?: string | null;
   isMoneyWeighted?: boolean;
+  defaultView?: 'compact' | 'all';
+  onOpenAllMetrics?: () => void;
   className?: string;
 }
 
@@ -73,11 +75,13 @@ export function MetricsTable({
   onSelect,
   benchmarkTicker = null,
   isMoneyWeighted = false,
+  defaultView = 'compact',
+  onOpenAllMetrics,
   className = 'overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/75 shadow-xl shadow-black/30',
 }: MetricsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('sharpe_ratio');
   const [sortAsc, setSortAsc] = useState(false);
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(defaultView === 'all');
 
   const effectiveBenchmarkTicker = useMemo(() => {
     if (benchmarkTicker && data.entries.some((e) => e.ticker === benchmarkTicker)) {
@@ -307,31 +311,42 @@ export function MetricsTable({
           </p>
         </div>
 
-        <div
-          role="group"
-          aria-label="Metrics columns"
-          className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[11px] font-semibold"
-        >
-          <button
-            type="button"
-            aria-pressed={!showAll}
-            onClick={() => setShowAll(false)}
-            className={`rounded-md px-2.5 py-1 transition ${
-              !showAll ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          {onOpenAllMetrics && !showAll && (
+            <button
+              type="button"
+              onClick={onOpenAllMetrics}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
+            >
+              See all metrics →
+            </button>
+          )}
+          <div
+            role="group"
+            aria-label="Metrics columns"
+            className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[11px] font-semibold"
           >
-            Compact
-          </button>
-          <button
-            type="button"
-            aria-pressed={showAll}
-            onClick={() => setShowAll(true)}
-            className={`rounded-md px-2.5 py-1 transition ${
-              showAll ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            All metrics
-          </button>
+            <button
+              type="button"
+              aria-pressed={!showAll}
+              onClick={() => setShowAll(false)}
+              className={`rounded-md px-2.5 py-1 transition ${
+                !showAll ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              Compact
+            </button>
+            <button
+              type="button"
+              aria-pressed={showAll}
+              onClick={() => setShowAll(true)}
+              className={`rounded-md px-2.5 py-1 transition ${
+                showAll ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              All metrics
+            </button>
+          </div>
         </div>
       </div>
 

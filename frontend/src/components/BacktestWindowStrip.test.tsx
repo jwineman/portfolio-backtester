@@ -1,5 +1,5 @@
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { fireEvent, render, screen } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 import {
   BacktestWindowStrip,
   resolveChartStartLimiter,
@@ -146,5 +146,30 @@ describe('BacktestWindowStrip', () => {
     expect(
       screen.getByText(/earliest price history sets the backtest start date/i)
     ).toBeInTheDocument();
+  });
+
+  it('highlights short windows (<10y) in amber and supports 1-click hiding of the limiting series', () => {
+    const onHideLimitingSeries = vi.fn();
+    render(
+      <BacktestWindowStrip
+        startDate="2020-10-19"
+        endDate="2026-12-04"
+        years={6.1}
+        avgRfPct={3.19}
+        limitingTicker="IBIT"
+        chartStartLimiter={{
+          ticker: 'JAAA',
+          startDate: '2020-10-19',
+          seriesLabel: 'Slow & Steady',
+          seriesKey: 'bt-jaaa',
+        }}
+        onHideLimitingSeries={onHideLimitingSeries}
+      />
+    );
+
+    expect(screen.getByText(/short window:/i)).toHaveTextContent('Short window: 6.1y (<10y)');
+    const hideBtn = screen.getByRole('button', { name: /hide slow & steady/i });
+    fireEvent.click(hideBtn);
+    expect(onHideLimitingSeries).toHaveBeenCalledTimes(1);
   });
 });

@@ -101,7 +101,17 @@ describe('ReturnsAnalysisCard', () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
-    // Default tab: Annual Table
+    // Default tab: Bar Chart (merged AnnualReturnsChart)
+    expect(screen.getByRole('tab', { name: /bar chart/i })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.getByText('Core Mix')).toBeInTheDocument();
+    expect(screen.getByText('S&P 500')).toBeInTheDocument();
+    expect(screen.queryByText('HiddenFund')).not.toBeInTheDocument();
+
+    // Switch to Annual Table
+    await user.click(screen.getByRole('tab', { name: /annual table/i }));
     const table = screen.getByRole('table', { name: /annual returns table/i });
     expect(within(table).getByText('Core Mix')).toBeInTheDocument();
     expect(within(table).getByText('S&P 500')).toBeInTheDocument();
