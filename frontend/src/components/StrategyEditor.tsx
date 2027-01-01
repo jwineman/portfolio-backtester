@@ -11,6 +11,7 @@ import { DisabledTooltip } from './DisabledTooltip';
 import { CashflowRoutingForm } from './strategy-forms/CashflowRoutingForm';
 import { DcaForm } from './strategy-forms/DcaForm';
 import { DividendForm } from './strategy-forms/DividendForm';
+import { DynamicDcaForm } from './strategy-forms/DynamicDcaForm';
 import { LeverageForm } from './strategy-forms/LeverageForm';
 import { OneTimeCashflowForm } from './strategy-forms/OneTimeCashflowForm';
 import { RebalanceForm } from './strategy-forms/RebalanceForm';
@@ -36,6 +37,7 @@ type StrategyCategory =
   | 'volatility_targeting'
   | 'leverage'
   | 'dca'
+  | 'dynamic_dca'
   | 'one_time_cashflow'
   | 'cashflow_routing'
   | 'dividend_reinvestment'
@@ -49,6 +51,7 @@ const STRATEGY_CATEGORIES: ReadonlyArray<{ value: StrategyCategory; label: strin
   { value: 'volatility_targeting', label: 'Volatility Targeting' },
   { value: 'leverage', label: 'Leverage' },
   { value: 'dca', label: 'DCA (In / Out)' },
+  { value: 'dynamic_dca', label: 'Drawdown-Tier DCA' },
   { value: 'one_time_cashflow', label: 'One-Time Cashflow' },
   { value: 'cashflow_routing', label: 'Cashflow Routing' },
   { value: 'dividend_reinvestment', label: 'Dividends' },
@@ -63,6 +66,7 @@ const STRATEGY_FORM_REGISTRY: Readonly<Record<StrategyCategory, ComponentType<St
   volatility_targeting: VolTargetForm,
   leverage: LeverageForm,
   dca: DcaForm,
+  dynamic_dca: DynamicDcaForm,
   one_time_cashflow: OneTimeCashflowForm,
   cashflow_routing: CashflowRoutingForm,
   dividend_reinvestment: DividendForm,

@@ -4,6 +4,7 @@ import type {
   CashflowRoutingMode,
   ComparisonOp,
   DcaFrequency,
+  DrawdownDcaTier,
   LeverageCheckFreq,
   LeverageMode,
   RebalanceCadence,
@@ -21,6 +22,8 @@ export const STRATEGIES_STORAGE_KEY = 'portfolio-backtester:saved-strategies:v1'
 export const MAX_SAVED_STRATEGIES = 20;
 export const MIN_VOL_LOOKBACK_DAYS = 5;
 export const MAX_VOL_LOOKBACK_DAYS = 504;
+export const MAX_DCA_TIERS = 3;
+export const MAX_DCA_TIER_MULTIPLIER = 5;
 export const MAX_TACTICAL_CONDITIONS = 4;
 export const MAX_RSI_LOOKBACK_DAYS = 252;
 export const MAX_LOOKBACK_DAYS = 2520;
@@ -242,6 +245,34 @@ function parseTimeBasedSchedule(raw: Record<string, unknown>): RebalanceSchedule
   return null;
 }
 
+export function isValidDrawdownDcaTiers(raw: unknown): raw is DrawdownDcaTier[] {
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_DCA_TIERS) return false;
+  let prevDd = 0;
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') return false;
+    const t = item as Record<string, unknown>;
+    if (
+      typeof t.drawdown_pct !== 'number' ||
+      !Number.isFinite(t.drawdown_pct) ||
+      t.drawdown_pct <= 0 ||
+      t.drawdown_pct > 100 ||
+      t.drawdown_pct <= prevDd
+    ) {
+      return false;
+    }
+    if (
+      typeof t.multiplier !== 'number' ||
+      !Number.isFinite(t.multiplier) ||
+      t.multiplier <= 0 ||
+      t.multiplier > MAX_DCA_TIER_MULTIPLIER
+    ) {
+      return false;
+    }
+    prevDd = t.drawdown_pct;
+  }
+  return true;
+}
+
 export function isValidStrategy(raw: unknown): raw is Strategy {
   if (!raw || typeof raw !== 'object') return false;
   const c = raw as Record<string, unknown>;
@@ -303,6 +334,26 @@ export function isValidStrategy(raw: unknown): raw is Strategy {
       VALID_DCA_FREQS.has(c.frequency as DcaFrequency) &&
       validEndDate &&
       validGrowth &&
+      validIndexed
+    );
+  }
+
+  if (c.kind === 'dynamic_dca') {
+    const validEndDate =
+      c.end_date === undefined ||
+      c.end_date === null ||
+      (typeof c.end_date === 'string' &&
+        (c.end_date.trim() === '' || ISO_DATE_PATTERN.test(c.end_date.trim())));
+    const validIndexed =
+      c.inflation_indexed === undefined || typeof c.inflation_indexed === 'boolean';
+    return (
+      typeof c.amount === 'number' &&
+      Number.isFinite(c.amount) &&
+      c.amount > 0 &&
+      typeof c.frequency === 'string' &&
+      VALID_DCA_FREQS.has(c.frequency as DcaFrequency) &&
+      isValidDrawdownDcaTiers(c.tiers) &&
+      validEndDate &&
       validIndexed
     );
   }
@@ -464,6 +515,12 @@ export function strategyKey(strategy: Strategy): string {
       }
       return `dca:${norm.direction}:${norm.amount}:${norm.frequency}:${endKey}:${growthKey}:${cpiKey}`;
     }
+    case 'dynamic_dca': {
+      const tiersKey = norm.tiers.map((t) => `${t.drawdown_pct}x${t.multiplier}`).join(',');
+      const endKey = norm.end_date ?? '';
+      const cpiKey = norm.inflation_indexed ? '1' : '0';
+      return `dynamic_dca:${norm.amount}:${norm.frequency}:${tiersKey}:${endKey}:${cpiKey}`;
+    }
     case 'one_time_cashflow':
       return `one_time_cashflow:${norm.direction}:${norm.amount}:${norm.date}`;
     case 'cashflow_routing':
@@ -568,6 +625,15 @@ export function formatStrategyName(strategy: Strategy): string {
       if (strategy.end_date) mods.push(`→${strategy.end_date}`);
       const suffix = mods.length > 0 ? ` (${mods.join(' ')})` : '';
       return `DCA ${sign}$${formattedAmt} ${capitalizeWord(strategy.frequency)}${suffix}`;
+    }
+    case 'dynamic_dca': {
+      const formattedAmt = strategy.amount.toLocaleString('en-US', { maximumFractionDigits: 2 });
+      const maxMult = strategy.tiers.reduce((acc, t) => Math.max(acc, t.multiplier), 1);
+      const mods: string[] = [];
+      if (strategy.inflation_indexed) mods.push('CPI');
+      if (strategy.end_date) mods.push(`→${strategy.end_date}`);
+      const suffix = mods.length > 0 ? ` ${mods.join(' ')}` : '';
+      return `DD-DCA $${formattedAmt} ${capitalizeWord(strategy.frequency)} (up to ${maxMult}x)${suffix}`;
     }
     case 'one_time_cashflow': {
       const sign = strategy.direction === 'contribute' ? '+' : '-';
@@ -694,6 +760,26 @@ export function normalizeStrategy(strategy: Strategy): Strategy {
       frequency: strategy.frequency,
       ...(trimmedEnd ? { end_date: trimmedEnd } : {}),
       ...(growth !== 0 ? { annual_growth_pct: growth } : {}),
+      ...(indexed ? { inflation_indexed: true } : {}),
+    };
+    return {
+      ...cleaned,
+      name: formatStrategyName(cleaned).slice(0, 48),
+    };
+  }
+  if (strategy.kind === 'dynamic_dca') {
+    const trimmedEnd = strategy.end_date?.trim() ?? '';
+    const indexed = Boolean(strategy.inflation_indexed);
+    const cleaned: Strategy = {
+      kind: 'dynamic_dca',
+      name: '',
+      amount: strategy.amount,
+      frequency: strategy.frequency,
+      tiers: strategy.tiers.map((t) => ({
+        drawdown_pct: t.drawdown_pct,
+        multiplier: t.multiplier,
+      })),
+      ...(trimmedEnd ? { end_date: trimmedEnd } : {}),
       ...(indexed ? { inflation_indexed: true } : {}),
     };
     return {
@@ -859,6 +945,14 @@ export function formatStrategySummary(strategy: Strategy): string {
       if (strategy.end_date) mods.push(`until ${strategy.end_date}`);
       return `DCA ${sign}${formattedAmt} · ${strategy.frequency}${mods.length > 0 ? ` · ${mods.join(' · ')}` : ''}`;
     }
+    case 'dynamic_dca': {
+      const formattedAmt = `$${strategy.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+      const tierStr = strategy.tiers.map((t) => `${t.drawdown_pct}% DD→${t.multiplier}x`).join(', ');
+      const mods: string[] = [];
+      if (strategy.inflation_indexed) mods.push('CPI-indexed');
+      if (strategy.end_date) mods.push(`until ${strategy.end_date}`);
+      return `DD-DCA ${formattedAmt} · ${strategy.frequency} · ${tierStr}${mods.length > 0 ? ` · ${mods.join(' · ')}` : ''}`;
+    }
     case 'one_time_cashflow': {
       const sign = strategy.direction === 'contribute' ? '+' : '-';
       const formattedAmt = `$${strategy.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
@@ -885,6 +979,7 @@ export function formatStrategySummary(strategy: Strategy): string {
 export function strategyPhaseRank(strategy: Strategy): number {
   switch (strategy.kind) {
     case 'dca':
+    case 'dynamic_dca':
     case 'one_time_cashflow':
     case 'cashflow_routing':
     case 'dividend_reinvestment':
@@ -923,6 +1018,12 @@ export function formatShortStrategyTag(strategy: Strategy): string {
           ? ` +${strategy.annual_growth_pct}%/yr`
           : '';
       return `${sign}${amount}${DCA_FREQ_UNIT[strategy.frequency]}${growth}${cpi}`;
+    }
+    case 'dynamic_dca': {
+      const amount = `$${strategy.amount.toLocaleString('en-US', { maximumFractionDigits: 0 })}`;
+      const maxMult = strategy.tiers.reduce((acc, t) => Math.max(acc, t.multiplier), 1);
+      const cpi = strategy.inflation_indexed ? ' CPI' : '';
+      return `DD-DCA ${amount}${DCA_FREQ_UNIT[strategy.frequency]} (${maxMult}x)${cpi}`;
     }
     case 'one_time_cashflow': {
       const sign = strategy.direction === 'withdraw' ? '-' : '+';

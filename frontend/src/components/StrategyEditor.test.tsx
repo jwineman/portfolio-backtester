@@ -499,4 +499,33 @@ describe('StrategyEditor deterministic strategy names', () => {
       cash_ticker: 'BIL',
     });
   });
+
+  it('creates a Drawdown-Tier DCA strategy with ascending tiers and optional CPI indexing', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn();
+
+    render(<StrategyEditor strategies={[]} onSaveStrategy={onSave} />);
+
+    await user.selectOptions(screen.getByLabelText(/strategy type/i), 'dynamic_dca');
+    await user.type(screen.getByLabelText(/base amount/i), '500');
+    await user.click(screen.getByRole('button', { name: /add tier/i }));
+    await user.click(screen.getByRole('button', { name: /end date & cpi indexing/i }));
+    await user.click(screen.getByLabelText(/inflation indexed/i));
+
+    expect(screen.getByText('DD-DCA $500 Monthly (up to 2.5x) CPI')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /save strategy/i }));
+
+    expect(onSave).toHaveBeenLastCalledWith({
+      kind: 'dynamic_dca',
+      name: 'DD-DCA $500 Monthly (up to 2.5x) CPI',
+      amount: 500,
+      frequency: 'monthly',
+      tiers: [
+        { drawdown_pct: 10, multiplier: 1.5 },
+        { drawdown_pct: 20, multiplier: 2 },
+        { drawdown_pct: 30, multiplier: 2.5 },
+      ],
+      inflation_indexed: true,
+    });
+  });
 });

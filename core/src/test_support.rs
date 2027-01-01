@@ -292,6 +292,7 @@ impl TestMarket {
             dates: table.dates(),
             prices: &table,
             cpi_scale: None,
+            twr_drawdown_pct: 0.0,
         };
         apply_strategies_recursive(account, &ctx)
     }

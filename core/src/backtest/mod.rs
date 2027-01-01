@@ -535,6 +535,7 @@ pub fn run_portfolio_backtest_with_catalog_and_cpi(
     let mut total_contributed = 0.0;
     let mut total_withdrawn = 0.0;
     let mut running_net_invested = req.initial_capital;
+    let mut running_twr_peak = req.initial_capital;
     let mut dated_cashflows: Vec<(&str, f64)> =
         vec![(common_dates[0].as_str(), req.initial_capital)];
 
@@ -735,12 +736,34 @@ pub fn run_portfolio_backtest_with_catalog_and_cpi(
             }
         }
 
+        let pre_flow_twr_drawdown_pct = if day_idx == 0 {
+            0.0
+        } else {
+            let prev_dollar = dollar_values[day_idx - 1];
+            let prev_twr = twr_values[day_idx - 1];
+            let pre_flow_val = portfolio.total_value(&day_prices, date)?;
+            let pre_flow_twr = if prev_dollar > DOLLAR_EPSILON {
+                (prev_twr * (pre_flow_val / prev_dollar)).max(0.0)
+            } else {
+                prev_twr
+            };
+            if pre_flow_twr > running_twr_peak {
+                running_twr_peak = pre_flow_twr;
+            }
+            if running_twr_peak > 0.0 {
+                (((running_twr_peak - pre_flow_twr) / running_twr_peak) * 100.0).max(0.0)
+            } else {
+                0.0
+            }
+        };
+
         let ctx = MarketContext {
             day_index: full_idx,
             sim_start_index: sim_start_idx,
             dates: price_table.dates(),
             prices: &price_table,
             cpi_scale: cpi_scale.as_deref(),
+            twr_drawdown_pct: pre_flow_twr_drawdown_pct,
         };
         let (account, plan) = apply_strategies_recursive(portfolio, &ctx);
 

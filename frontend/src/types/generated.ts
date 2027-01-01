@@ -13,6 +13,16 @@ export type CashflowRoutingMode = { "mode": "toward_target" } | { "mode": "curre
 
 export type DcaFrequency = "weekly" | "biweekly" | "monthly" | "quarterly";
 
+export type DrawdownDcaTier = { 
+/**
+ * Positive TWR drawdown threshold percentage in `(0, 100]` (e.g. `10.0` means `-10%` DD).
+ */
+drawdown_pct: number, 
+/**
+ * Contribution multiplier in `(0, 5.0]` applied when TWR drawdown meets or exceeds threshold.
+ */
+multiplier: number, };
+
 export type RebalanceCadence = "daily" | "monthly" | "quarterly" | "yearly";
 
 export type RebalanceSchedule = { "mode": "calendar", cadence: RebalanceCadence, } | { "mode": "interval", start_date: string, interval_days: number, };
@@ -37,9 +47,9 @@ export type TacticalCondition = { "type": "price_vs_sma", ticker: string, lookba
 
 export type LotMethod = "fifo" | "hifo";
 
-export type StrategyKind = "trend_following" | "tactical_rule" | "dca" | "one_time_cashflow" | "cashflow_routing" | "drift_band_rebalance" | "time_based_rebalance" | "risk_parity" | "volatility_targeting" | "leverage" | "dividend_reinvestment" | "tax_drag";
+export type StrategyKind = "trend_following" | "tactical_rule" | "dca" | "dynamic_dca" | "one_time_cashflow" | "cashflow_routing" | "drift_band_rebalance" | "time_based_rebalance" | "risk_parity" | "volatility_targeting" | "leverage" | "dividend_reinvestment" | "tax_drag";
 
-export type Strategy = { "kind": "trend_following", name: string, fast_lookback_days: number, slow_lookback_days: number, check_frequency: TrendRebalanceFreq, cash_ticker?: string | null, } | { "kind": "tactical_rule", name: string, combinator: TacticalCombinator, conditions: Array<TacticalCondition>, check_frequency: TrendRebalanceFreq, cash_ticker?: string | null, } | { "kind": "dca", name: string, direction: CashFlowDirection, amount: number, frequency: DcaFrequency, end_date?: string | null, annual_growth_pct?: number, inflation_indexed?: boolean, } | { "kind": "one_time_cashflow", name: string, direction: CashFlowDirection, amount: number, date: string, } | { "kind": "cashflow_routing", name: string, mode: CashflowRoutingMode, } | { "kind": "drift_band_rebalance", name: string, threshold_pct: number, } | { "kind": "time_based_rebalance", name: string, schedule: RebalanceSchedule, } | { "kind": "risk_parity", name: string, vol_lookback_days: number, check_frequency: TrendRebalanceFreq, } | { "kind": "volatility_targeting", name: string, target_vol_pct: number, vol_lookback_days: number, target_mode: VolTargetMode, check_frequency: TrendRebalanceFreq, } | { "kind": "leverage", name: string, mode: LeverageMode, borrow_rate: BorrowRate, } | { "kind": "dividend_reinvestment", name: string, policy: DividendPolicy, } | { "kind": "tax_drag", name: string, lot_method: LotMethod, short_term_rate_pct: number, long_term_rate_pct: number, dividend_rate_pct: number, };
+export type Strategy = { "kind": "trend_following", name: string, fast_lookback_days: number, slow_lookback_days: number, check_frequency: TrendRebalanceFreq, cash_ticker?: string | null, } | { "kind": "tactical_rule", name: string, combinator: TacticalCombinator, conditions: Array<TacticalCondition>, check_frequency: TrendRebalanceFreq, cash_ticker?: string | null, } | { "kind": "dca", name: string, direction: CashFlowDirection, amount: number, frequency: DcaFrequency, end_date?: string | null, annual_growth_pct?: number, inflation_indexed?: boolean, } | { "kind": "dynamic_dca", name: string, amount: number, frequency: DcaFrequency, tiers: Array<DrawdownDcaTier>, end_date?: string | null, inflation_indexed?: boolean, } | { "kind": "one_time_cashflow", name: string, direction: CashFlowDirection, amount: number, date: string, } | { "kind": "cashflow_routing", name: string, mode: CashflowRoutingMode, } | { "kind": "drift_band_rebalance", name: string, threshold_pct: number, } | { "kind": "time_based_rebalance", name: string, schedule: RebalanceSchedule, } | { "kind": "risk_parity", name: string, vol_lookback_days: number, check_frequency: TrendRebalanceFreq, } | { "kind": "volatility_targeting", name: string, target_vol_pct: number, vol_lookback_days: number, target_mode: VolTargetMode, check_frequency: TrendRebalanceFreq, } | { "kind": "leverage", name: string, mode: LeverageMode, borrow_rate: BorrowRate, } | { "kind": "dividend_reinvestment", name: string, policy: DividendPolicy, } | { "kind": "tax_drag", name: string, lot_method: LotMethod, short_term_rate_pct: number, long_term_rate_pct: number, dividend_rate_pct: number, };
 
 export type StrategyMeta = { name: string, kind: StrategyKind, };
 
