@@ -676,7 +676,8 @@ export async function copyTextToClipboard(
   try {
     await writer(text);
     return true;
-  } catch {
+  } catch (err) {
+    console.warn('Unable to write export text to clipboard.', err);
     return false;
   }
 }

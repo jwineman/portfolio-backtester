@@ -725,7 +725,8 @@ export function loadPriceFeedOverrides(storage?: Storage): Record<string, PriceF
     const raw = store.getItem(PRICE_FEEDS_STORAGE_KEY);
     if (!raw) return {};
     return sanitizePriceFeedOverrides(JSON.parse(raw));
-  } catch {
+  } catch (err) {
+    console.warn('Failed to load price feed overrides from localStorage.', err);
     return {};
   }
 }
@@ -742,7 +743,7 @@ export function persistPriceFeedOverrides(
     } else {
       store.setItem(PRICE_FEEDS_STORAGE_KEY, JSON.stringify(overrides));
     }
-  } catch {
-    // Ignore storage quota or private-browsing errors
+  } catch (err) {
+    console.warn('Failed to persist price feed overrides to localStorage.', err);
   }
 }

@@ -61,8 +61,8 @@ function AppShell() {
       await navigator.clipboard.writeText(window.location.href);
       setLinkCopied(true);
       window.setTimeout(() => setLinkCopied(false), 2000);
-    } catch {
-      // Ignore clipboard failures in restricted contexts
+    } catch (err) {
+      console.warn('Unable to copy share link to clipboard.', err);
     }
   }, []);
 

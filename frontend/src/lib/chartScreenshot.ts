@@ -241,7 +241,8 @@ export async function copyChartScreenshot(
     try {
       await clipboardWrite([new ClipboardItemCtor({ 'image/png': blobPromise })]);
       return 'copied';
-    } catch {
+    } catch (err) {
+      console.warn('Clipboard promise image write failed; retrying with resolved blob.', err);
       promiseClipboardFailed = true;
     }
   }
@@ -253,8 +254,8 @@ export async function copyChartScreenshot(
     try {
       await clipboardWrite([new ClipboardItemCtor({ 'image/png': blob })]);
       return 'copied';
-    } catch {
-      // Fall through to PNG download if clipboard write is blocked or unsupported
+    } catch (err) {
+      console.warn('Clipboard image write failed; falling back to PNG download.', err);
     }
   }
 

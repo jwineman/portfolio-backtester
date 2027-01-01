@@ -185,7 +185,8 @@ function base64UrlToBytes(encoded: string): Uint8Array | null {
       bytes[i] = binary.charCodeAt(i);
     }
     return bytes;
-  } catch {
+  } catch (err) {
+    console.warn('Failed to decode base64url payload.', err);
     return null;
   }
 }
@@ -199,7 +200,8 @@ function fromBase64Url(encoded: string): string | null {
   if (!bytes) return null;
   try {
     return new TextDecoder().decode(bytes);
-  } catch {
+  } catch (err) {
+    console.warn('Failed to decode UTF-8 base64url text.', err);
     return null;
   }
 }
@@ -602,7 +604,8 @@ export function decodeCustomPortfolioParam(token: string): UrlPortfolio | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(rawJson);
-  } catch {
+  } catch (err) {
+    console.warn('Failed to parse custom portfolio JSON from URL.', err);
     return null;
   }
   return decodeCompactPayloadObject(parsed, false);
@@ -644,7 +647,8 @@ function inflateBounded(compressed: Uint8Array, maxBytes: number): Uint8Array | 
     if (compressed.byteLength === 0) {
       inflater.push(compressed, true);
     }
-  } catch {
+  } catch (err) {
+    console.warn('Failed to decompress shared payload from URL.', err);
     return null;
   }
 
@@ -669,7 +673,8 @@ function decodeCompressedShareEnvelope(encoded: string): ChartUrlState | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(new TextDecoder().decode(inflated));
-  } catch {
+  } catch (err) {
+    console.warn('Failed to parse decompressed share envelope JSON.', err);
     return null;
   }
   if (!parsed || typeof parsed !== 'object') return null;

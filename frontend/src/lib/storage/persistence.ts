@@ -58,7 +58,8 @@ export function loadStrategiesWithMigration(storage?: Storage): LoadStrategiesRe
       legacyById,
       changed: migratedWrapper || deduped.changed,
     };
-  } catch {
+  } catch (err) {
+    console.warn('Failed to load saved strategies from localStorage.', err);
     return { strategies: [], legacyById: new Map(), changed: false };
   }
 }
@@ -72,8 +73,8 @@ export function persistStrategies(items: readonly Strategy[], storage?: Storage)
   if (!store) return;
   try {
     store.setItem(STRATEGIES_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_SAVED_STRATEGIES)));
-  } catch {
-    // Ignore storage quota or private-browsing errors
+  } catch (err) {
+    console.warn('Failed to persist strategies to localStorage.', err);
   }
 }
 
@@ -241,7 +242,8 @@ export function loadPortfoliosWithMigration(
 
     const portfolios = bounded.filter((e) => isValidPortfolio(e)).map((p) => normalizePortfolio(p));
     return { portfolios, migrated: false };
-  } catch {
+  } catch (err) {
+    console.warn('Failed to load saved portfolios from localStorage.', err);
     return { portfolios: [], migrated: false };
   }
 }
@@ -258,7 +260,7 @@ export function persistPortfolios(items: readonly Portfolio[], storage?: Storage
   if (!store) return;
   try {
     store.setItem(PORTFOLIOS_STORAGE_KEY, JSON.stringify(items.slice(0, MAX_SAVED_PORTFOLIOS)));
-  } catch {
-    // Ignore storage quota or private-browsing errors so the backtest UI stays usable
+  } catch (err) {
+    console.warn('Failed to persist portfolios to localStorage.', err);
   }
 }
