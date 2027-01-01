@@ -42,6 +42,7 @@ import { RebalanceSensitivityCard } from './RebalanceSensitivityCard';
 import { ReturnsAnalysisCard } from './ReturnsAnalysisCard';
 import { RetirementStatsCard } from './RetirementStatsCard';
 import { RollingMetricsCard } from './RollingMetricsCard';
+import { StrategyGridSearchCard } from './StrategyGridSearchCard';
 import { StressTestsCard } from './StressTestsCard';
 import { StrategyKpiStrip } from './StrategyKpiStrip';
 import { ExposureAllocationSection } from './StrategyTelemetryChart';
@@ -644,6 +645,16 @@ export function BacktestWorkspace() {
                     priceFeedOverrides={priceFeedOverrides}
                     initialCapital={Number(config.initialCapital) || commonView.initial_capital}
                     riskFreeRate={config.riskFreeRate}
+                  />
+                  <StrategyGridSearchCard
+                    backtests={state.backtests}
+                    selectedKey={effectiveSelectedStrategy?.key ?? null}
+                    startDate={chartDateRange.startDate || null}
+                    endDate={chartDateRange.endDate || null}
+                    priceFeedOverrides={priceFeedOverrides}
+                    initialCapital={Number(config.initialCapital) || commonView.initial_capital}
+                    riskFreeRate={config.riskFreeRate}
+                    onSaveStrategy={actions.handleSaveStrategy}
                   />
                   {selectedRebalancePortfolio && (
                     <Suspense fallback={<SectionLoadingFallback />}>
