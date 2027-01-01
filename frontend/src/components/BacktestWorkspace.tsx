@@ -27,6 +27,7 @@ import { PortfolioBuilder } from './PortfolioBuilder';
 import { RebalanceHistory } from './RebalanceHistory';
 import { RebalanceSensitivityCard } from './RebalanceSensitivityCard';
 import { ReturnsAnalysisCard } from './ReturnsAnalysisCard';
+import { RetirementStatsCard } from './RetirementStatsCard';
 import { RollingMetricsCard } from './RollingMetricsCard';
 import { StressTestsCard } from './StressTestsCard';
 import { StrategyKpiStrip } from './StrategyKpiStrip';
@@ -507,6 +508,12 @@ export function BacktestWorkspace() {
                       className="mt-3"
                       data={effectiveView ?? commonView}
                       hidden={hiddenSeries}
+                    />
+                    <RetirementStatsCard
+                      className="mt-3"
+                      data={effectiveChartView ?? effectiveView ?? commonView}
+                      hidden={hiddenSeries}
+                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
                     />
                     <BacktestWindowStrip
                       startDate={commonView.start_date}
