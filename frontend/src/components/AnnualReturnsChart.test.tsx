@@ -1,8 +1,7 @@
-import { render, screen, within } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { CommonBacktestView, PerformanceMetrics } from '../types';
-import { AnnualReturnsChart } from './AnnualReturnsChart';
+import { AnnualReturnsChartContent } from './AnnualReturnsChart';
 
 function makeMetrics(): PerformanceMetrics {
   return {
@@ -94,40 +93,23 @@ function makeView(): CommonBacktestView {
   };
 }
 
-describe('AnnualReturnsChart', () => {
-  it('starts collapsed by default and toggles open/closed when clicked', async () => {
-    const user = userEvent.setup();
-    render(<AnnualReturnsChart data={makeView()} hidden={{ SPY: true }} />);
+describe('AnnualReturnsChartContent', () => {
+  it('renders legend items for only visible series', () => {
+    render(<AnnualReturnsChartContent data={makeView()} hidden={{ SPY: true }} />);
 
-    const toggle = screen.getByRole('button', { name: /annual returns/i });
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(document.getElementById('annual-returns-chart-panel')).toBeNull();
-
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    const panel = document.getElementById('annual-returns-chart-panel');
-    expect(panel).toBeInTheDocument();
-
-    // Read-only legend shows only visible entries
-    expect(within(panel!).getByText('Sharper & Calmer')).toBeInTheDocument();
-    expect(within(panel!).getByText('Global Stock Market')).toBeInTheDocument();
-    expect(within(panel!).queryByText('S&P 500')).not.toBeInTheDocument();
-
-    await user.click(toggle);
-    expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    expect(document.getElementById('annual-returns-chart-panel')).toBeNull();
+    expect(screen.getByText('Sharper & Calmer')).toBeInTheDocument();
+    expect(screen.getByText('Global Stock Market')).toBeInTheDocument();
+    expect(screen.queryByText('S&P 500')).not.toBeInTheDocument();
   });
 
-  it('shows a helpful empty state when all series are hidden', async () => {
-    const user = userEvent.setup();
+  it('shows a helpful empty state when all series are hidden', () => {
     render(
-      <AnnualReturnsChart
+      <AnnualReturnsChartContent
         data={makeView()}
         hidden={{ 'bt-1': true, VT: true, SPY: true }}
       />
     );
 
-    await user.click(screen.getByRole('button', { name: /annual returns/i }));
     expect(
       screen.getByText(/enable at least one series above to compare annual returns/i)
     ).toBeInTheDocument();
