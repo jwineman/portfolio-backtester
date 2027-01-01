@@ -5,6 +5,7 @@ import {
   computeDrawdownStats,
   computeMetricsFromValues,
   computeSeriesBetas,
+  extractDrawdownEpisodes,
 } from './quantMetrics';
 
 describe('computeCalendarYearReturns', () => {
@@ -235,5 +236,58 @@ describe('computeCorrelationBetaMatrix', () => {
       'daily'
     );
     expect(short.avgPairwiseCorrelation).toBeNull();
+  });
+});
+
+describe('extractDrawdownEpisodes', () => {
+  it('extracts recovered and unrecovered episodes with exact durations and post-recovery CAGR', () => {
+    const dates = [
+      '2022-01-01',
+      '2022-02-01',
+      '2022-03-01',
+      '2022-04-01',
+      '2023-04-01',
+      '2023-05-01',
+      '2023-06-01',
+    ];
+    // Ep 1: peak 100 (Jan 1) -> 80 (-20%, Feb 1) -> 90 (-10%, Mar 1) -> 100 (Apr 1, 90d underwater)
+    // Post-recovery 1Y (Apr 1 2022 -> Apr 1 2023): 100 -> 120 (+20%)
+    // Ep 2 (unrecovered): peak 120 (Apr 1 2023) -> 108 (-10%, May 1) -> 114 (-5%, Jun 1)
+    const values = [100, 80, 90, 100, 120, 108, 114];
+
+    const eps = extractDrawdownEpisodes(dates, values);
+    expect(eps).toHaveLength(2);
+
+    expect(eps[0]).toMatchObject({
+      peakDate: '2022-01-01',
+      troughDate: '2022-02-01',
+      recoveryDate: '2022-04-01',
+      daysToTrough: 31,
+      daysToRecovery: 59,
+      totalUnderwaterDays: 90,
+    });
+    expect(eps[0].depth).toBeCloseTo(-0.2, 10);
+    expect(eps[0].avgDrawdown).toBeCloseTo(-0.15, 10);
+    expect(eps[0].postRecovery1yCagr).toBeCloseTo(0.2, 3);
+    expect(eps[0].postRecovery3yCagr).toBeNull();
+    expect(eps[0].path.map((p) => p.dayOffset)).toEqual([0, 31, 59, 90]);
+
+    expect(eps[1]).toMatchObject({
+      peakDate: '2023-04-01',
+      troughDate: '2023-05-01',
+      recoveryDate: null,
+      daysToTrough: 30,
+      daysToRecovery: null,
+      totalUnderwaterDays: 61,
+      postRecovery1yCagr: null,
+    });
+    expect(eps[1].depth).toBeCloseTo(-0.1, 10);
+    expect(eps[1].avgDrawdown).toBeCloseTo(-0.075, 10);
+  });
+
+  it('returns empty array for monotonically rising curves', () => {
+    expect(
+      extractDrawdownEpisodes(['2024-01-01', '2024-01-02', '2024-01-03'], [100, 101, 105])
+    ).toEqual([]);
   });
 });
