@@ -15,6 +15,7 @@ import { AppLink } from './AppLink';
 import { AnnualReturnsChart } from './AnnualReturnsChart';
 import { AssetAttributionCard } from './AssetAttributionCard';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
+import { CandidateScreenerCard } from './CandidateScreenerCard';
 import { CorrelationMatrixCard } from './CorrelationMatrixCard';
 import { DrawdownChart } from './DrawdownChart';
 import { DrawdownEpisodesCard } from './DrawdownEpisodesCard';
@@ -475,6 +476,13 @@ export function BacktestWorkspace() {
                       allocations={selectedRebalancePortfolio?.allocations ?? []}
                       priceFeedOverrides={priceFeedOverrides}
                       benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                    />
+                    <CandidateScreenerCard
+                      className="mt-3"
+                      data={effectiveChartView ?? effectiveView ?? commonView}
+                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                      priceFeedOverrides={priceFeedOverrides}
+                      riskFreeRate={config.riskFreeRate}
                     />
                     <BacktestWindowStrip
                       startDate={commonView.start_date}
