@@ -27,6 +27,7 @@ import { RebalanceHistory } from './RebalanceHistory';
 import { RebalanceSensitivityCard } from './RebalanceSensitivityCard';
 import { ReturnsAnalysisCard } from './ReturnsAnalysisCard';
 import { RollingMetricsCard } from './RollingMetricsCard';
+import { StressTestsCard } from './StressTestsCard';
 import { StrategyKpiStrip } from './StrategyKpiStrip';
 import { ExposureAllocationSection } from './StrategyTelemetryChart';
 
@@ -494,6 +495,11 @@ export function BacktestWorkspace() {
                       priceFeedOverrides={priceFeedOverrides}
                       initialCapital={Number(config.initialCapital) || commonView.initial_capital}
                       riskFreeRate={config.riskFreeRate}
+                    />
+                    <StressTestsCard
+                      className="mt-3"
+                      data={effectiveView ?? commonView}
+                      hidden={hiddenSeries}
                     />
                     <BacktestWindowStrip
                       startDate={commonView.start_date}
