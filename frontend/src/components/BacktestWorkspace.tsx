@@ -282,7 +282,7 @@ export function BacktestWorkspace() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex min-w-0 flex-1 items-center gap-2">
                     {visibleStrategyOptions.length > 0 && selectedStrategy && (
-                      <div className="flex w-full max-w-xs items-center gap-2">
+                      <div className="flex w-full max-w-md items-center gap-2">
                         <label
                           htmlFor="active-backtest-select"
                           className="shrink-0 text-[11px] font-semibold tracking-wider text-slate-400 uppercase"
@@ -295,7 +295,7 @@ export function BacktestWorkspace() {
                             aria-label="Selected backtest"
                             value={selectedStrategy.key}
                             onChange={(e) => actions.handleSelectStrategyKey(e.target.value)}
-                            className="w-full appearance-none truncate rounded-xl border border-slate-700/80 bg-slate-950/90 py-1.5 pr-8 pl-3 font-mono text-xs font-semibold text-slate-100 transition hover:border-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
+                            className="w-full appearance-none truncate rounded-xl border border-slate-700/80 bg-slate-950/90 py-1.5 pr-9 pl-3 font-mono text-xs font-semibold text-slate-100 transition hover:border-slate-600 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
                           >
                             {(() => {
                               const visibleBacktests = visibleStrategyOptions.filter((opt) =>
