@@ -1,5 +1,4 @@
-import { ChevronDown, ChevronUp } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   Bar,
   BarChart,
@@ -13,13 +12,6 @@ import {
 import { computeCalendarYearReturns } from '../lib/view/quantMetrics';
 import type { CommonBacktestView } from '../types';
 import { formatPct, resolveEntryColors } from '../utils';
-
-interface AnnualReturnsChartProps {
-  data: CommonBacktestView;
-  hidden: Record<string, boolean>;
-  className?: string;
-  defaultExpanded?: boolean;
-}
 
 export function AnnualReturnsChartContent({
   data,
@@ -162,60 +154,6 @@ export function AnnualReturnsChartContent({
         ))}
       </div>
     </>
-  );
-}
-
-export function AnnualReturnsChart({
-  data,
-  hidden,
-  className = '',
-  defaultExpanded = false,
-}: AnnualReturnsChartProps) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
-
-  return (
-    <div
-      className={`overflow-hidden rounded-xl border border-slate-800/90 bg-slate-950/60 ${className}`.trim()}
-    >
-      <button
-        type="button"
-        onClick={() => setExpanded((prev) => !prev)}
-        aria-expanded={expanded}
-        aria-controls="annual-returns-chart-panel"
-        className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-slate-900/50"
-      >
-        <div>
-          <h3 className="text-xs font-semibold tracking-wide text-slate-100 uppercase">
-            Annual Returns
-          </h3>
-          <p className="mt-0.5 text-[11px] text-slate-400">
-            Calendar-year time-weighted returns (TWR)
-          </p>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-slate-700/80 bg-slate-800/60 px-2.5 py-1 text-xs font-medium text-slate-300">
-          {expanded ? (
-            <>
-              Hide
-              <ChevronUp className="h-3.5 w-3.5" />
-            </>
-          ) : (
-            <>
-              Show
-              <ChevronDown className="h-3.5 w-3.5" />
-            </>
-          )}
-        </span>
-      </button>
-
-      {expanded && (
-        <div
-          id="annual-returns-chart-panel"
-          className="border-t border-slate-800/80 bg-slate-950/35 p-4"
-        >
-          <AnnualReturnsChartContent data={data} hidden={hidden} />
-        </div>
-      )}
-    </div>
   );
 }
 
