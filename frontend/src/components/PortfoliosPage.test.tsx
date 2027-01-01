@@ -585,4 +585,43 @@ describe('PortfoliosPage', () => {
 
     expect(screen.getByText('KISS: Trend 21/126d Weekly')).toBeInTheDocument();
   });
+
+  it('loads a model preset into the builder and saves its slices and strategies cleanly', async () => {
+    const user = userEvent.setup();
+    const onSave = vi.fn<(input: Portfolio, editingKey?: string | null) => { ok: true }>(() => ({
+      ok: true,
+    }));
+
+    render(
+      <PortfoliosPage
+        portfolios={[]}
+        strategies={[]}
+        onSavePortfolio={onSave}
+        onDeletePortfolio={vi.fn()}
+      />
+    );
+
+    const presetsToggle = screen.getByRole('button', { name: /model portfolio presets/i });
+    expect(presetsToggle).toHaveAttribute('aria-expanded', 'false');
+    await user.click(presetsToggle);
+
+    await user.click(screen.getByRole('button', { name: /load sharper & calmer into builder/i }));
+
+    expect(screen.getByLabelText(/portfolio name/i)).toHaveValue('Sharper & Calmer');
+    expect(screen.getByText('Loaded: Sharper & Calmer')).toBeInTheDocument();
+    expect(screen.getByText('Drift Band ±3%')).toBeInTheDocument();
+
+    const saveBtn = screen.getByRole('button', { name: /save portfolio/i });
+    expect(saveBtn).toBeEnabled();
+    await user.click(saveBtn);
+
+    expect(onSave).toHaveBeenCalledTimes(1);
+    const [savedPortfolio, editingKey] = onSave.mock.calls[0];
+    expect(editingKey).toBeNull();
+    expect(savedPortfolio.name).toBe('Sharper & Calmer');
+    expect(savedPortfolio.slices).toHaveLength(6);
+    expect(savedPortfolio.strategies).toEqual([
+      { kind: 'drift_band_rebalance', name: 'Drift Band ±3%', threshold_pct: 3 },
+    ]);
+  });
 });

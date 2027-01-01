@@ -1,6 +1,10 @@
 import { Check, Layers, Pencil, Plus, Save, SlidersHorizontal, Trash2, X } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useTickerDisplayLabelsVersion } from '../hooks/useTickerDisplayLabel';
+import {
+  modelPresetToFormState,
+  type ModelPortfolioPreset,
+} from '../lib/modelPresets';
 import {
   createDefaultPortfolioFormState,
   makePortfolioFormRowId as makeRowId,
@@ -25,6 +29,7 @@ import { formatTickerDisplay, normalizeTickerSymbol } from '../lib/tickerSymbol'
 import type { Strategy } from '../types';
 import { formatWeightPct, HOLDING_COLORS } from '../utils';
 import { DisabledTooltip } from './DisabledTooltip';
+import { ModelPresetsPanel } from './ModelPresetsPanel';
 import { TickerAutocomplete } from './TickerAutocomplete';
 
 export {
@@ -78,6 +83,8 @@ export function PortfoliosPage({
   const editingKey = mode.kind === 'edit' ? mode.key : null;
   const [saveError, setSaveError] = useState<string | null>(null);
   const [expandedStrategyRowId, setExpandedStrategyRowId] = useState<string | null>(null);
+  const [loadedPresetId, setLoadedPresetId] = useState<string | null>(null);
+  const builderSectionRef = useRef<HTMLDivElement | null>(null);
 
   const portfoliosByKey = useMemo(
     () => new Map(portfolios.map((p) => [portfolioKey(p), p])),
@@ -154,10 +161,13 @@ export function PortfoliosPage({
       return `${sym}::${stratSig}`;
     })
     .filter(Boolean);
+  const resolveSubPortfolio = (row: PortfolioFormRow): Portfolio | undefined => {
+    const saved = row.portfolioKey ? portfoliosByKey.get(row.portfolioKey) : undefined;
+    return saved ?? row.embeddedPortfolio;
+  };
+
   const hasEmptyTarget = rows.some((r) =>
-    r.kind === 'portfolio'
-      ? !r.portfolioKey || !portfoliosByKey.has(r.portfolioKey)
-      : r.ticker.trim().length === 0
+    r.kind === 'portfolio' ? !resolveSubPortfolio(r) : r.ticker.trim().length === 0
   );
   const hasDuplicateTicker = new Set(tickerRowSignatures).size !== tickerRowSignatures.length;
   const hasInvalidWeight = rows.some((r) => {
@@ -171,8 +181,10 @@ export function PortfoliosPage({
     for (const row of rows) {
       const w = parseFloat(row.weight);
       if (!Number.isFinite(w) || w <= 0) continue;
-      if (row.kind === 'portfolio' && row.portfolioKey) {
-        const child = portfoliosByKey.get(row.portfolioKey);
+      if (row.kind === 'portfolio') {
+        const child =
+          (row.portfolioKey ? portfoliosByKey.get(row.portfolioKey) : undefined) ??
+          row.embeddedPortfolio;
         if (child) {
           slices.push({ kind: 'portfolio', portfolio: child, weight: w });
         }
@@ -267,12 +279,22 @@ export function PortfoliosPage({
   const resetForm = () => {
     setFormState(createDefaultPortfolioFormState({ kind: 'create' }));
     setExpandedStrategyRowId(null);
+    setLoadedPresetId(null);
     setSaveError(null);
+  };
+
+  const handleLoadPreset = (preset: ModelPortfolioPreset) => {
+    setSaveError(null);
+    setExpandedStrategyRowId(null);
+    setLoadedPresetId(preset.id);
+    setFormState(modelPresetToFormState(preset, portfolios));
+    builderSectionRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   };
 
   const loadForEdit = (portfolio: Portfolio) => {
     setSaveError(null);
     setExpandedStrategyRowId(null);
+    setLoadedPresetId(null);
     setFormState({
       mode: { kind: 'edit', key: portfolioKey(portfolio) },
       portfolioName: portfolio.name,
@@ -316,7 +338,7 @@ export function PortfoliosPage({
     const slices: PortfolioSlice[] = [];
     for (const r of rows) {
       if (r.kind === 'portfolio') {
-        const child = r.portfolioKey ? portfoliosByKey.get(r.portfolioKey) : undefined;
+        const child = resolveSubPortfolio(r);
         if (!child) return;
         slices.push({
           kind: 'portfolio',
@@ -387,6 +409,8 @@ export function PortfoliosPage({
           Create Portfolio
         </button>
       </div>
+
+      <ModelPresetsPanel loadedPresetId={loadedPresetId} onLoadPreset={handleLoadPreset} />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
         {/* Left: Saved Portfolios List */}
@@ -493,7 +517,10 @@ export function PortfoliosPage({
         </div>
 
         {/* Right: Create / Edit Base Portfolio Form */}
-        <div className="min-w-0 space-y-4 rounded-xl border border-slate-800/80 bg-slate-950/40 p-4">
+        <div
+          ref={builderSectionRef}
+          className="min-w-0 space-y-4 rounded-xl border border-slate-800/80 bg-slate-950/40 p-4"
+        >
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
               {editingKey ? 'Edit Portfolio' : 'Create Portfolio'}
@@ -598,11 +625,24 @@ export function PortfoliosPage({
                       {isSub ? (
                         <select
                           value={row.portfolioKey ?? ''}
-                          onChange={(e) => updateRow(row.id, { portfolioKey: e.target.value })}
+                          onChange={(e) =>
+                            updateRow(row.id, {
+                              portfolioKey: e.target.value,
+                              embeddedPortfolio: undefined,
+                            })
+                          }
                           aria-label={`Sub-portfolio ${idx + 1}`}
                           className="w-full rounded-xl border border-sky-500/50 bg-slate-950/90 py-2 pr-3 pl-8 font-mono text-sm font-medium text-sky-200 focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 focus:outline-none"
                         >
                           <option value="">Select saved portfolio…</option>
+                          {row.embeddedPortfolio &&
+                            !availableSubPortfolios.some(
+                              (p) => portfolioKey(p) === portfolioKey(row.embeddedPortfolio!)
+                            ) && (
+                              <option value={row.portfolioKey ?? portfolioKey(row.embeddedPortfolio)}>
+                                {row.embeddedPortfolio.name} (preset slice)
+                              </option>
+                            )}
                           {availableSubPortfolios.map((p) => {
                             const key = portfolioKey(p);
                             return (
@@ -666,6 +706,25 @@ export function PortfoliosPage({
                       </button>
                     </DisabledTooltip>
                   </div>
+
+                  {isSub && row.embeddedPortfolio && !portfoliosByKey.has(row.portfolioKey ?? '') && (
+                    <div className="flex flex-wrap items-center gap-1.5 pl-3">
+                      <span className="font-mono text-[10px] text-slate-400">
+                        {computePortfolioLeafAllocations(row.embeddedPortfolio)
+                          .map((a) => `${formatWeightPct(a.weight)} ${formatTickerDisplay(a.ticker)}`)
+                          .join(' · ')}
+                      </span>
+                      {(row.embeddedPortfolio.strategies ?? []).map((strat) => (
+                        <span
+                          key={strategyKey(strat)}
+                          title={`Built-in slice strategy: ${formatStrategySummary(strat)}`}
+                          className="inline-flex items-center rounded-full border border-violet-500/40 bg-violet-500/10 px-2 py-0.5 font-mono text-[10px] text-violet-200"
+                        >
+                          {strat.name}
+                        </span>
+                      ))}
+                    </div>
+                  )}
 
                   {!isSub &&
                     (strategies.length > 0 ||
@@ -813,8 +872,7 @@ export function PortfoliosPage({
                 const widthPct = Math.min(100, (w / Math.max(totalWeight, 100)) * 100);
                 const label =
                   row.kind === 'portfolio'
-                    ? (row.portfolioKey ? portfoliosByKey.get(row.portfolioKey)?.name : undefined) ??
-                      'Sub-Portfolio'
+                    ? resolveSubPortfolio(row)?.name ?? 'Sub-Portfolio'
                     : formatTickerDisplay(row.ticker) || 'Ticker';
                 return (
                   <div
