@@ -222,10 +222,16 @@ export function RetirementStatsCard({
             <h3 className="text-xs font-semibold tracking-wide text-slate-100 uppercase">
               Withdrawal &amp; Retirement Stats
             </h3>
-            {badgeText && (
+            {badgeText ? (
               <span className="rounded-md border border-slate-700/80 bg-slate-900/80 px-2 py-0.5 font-mono text-[10px] font-semibold text-emerald-300 tabular-nums">
                 {badgeText}
               </span>
+            ) : (
+              stats.monthCount > 0 && (
+                <span className="rounded-md border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 font-mono text-[10px] font-medium text-amber-300 tabular-nums">
+                  {stats.monthCount}m &lt; 10Y
+                </span>
+              )
             )}
           </div>
           <p className="mt-0.5 text-[11px] text-slate-400">
@@ -420,6 +426,21 @@ export function RetirementStatsCard({
                   <span className="font-mono text-[10px] text-slate-500">
                     Applies to Start-Year Sensitivity (follows active Nominal / Real CPI mode)
                   </span>
+                </div>
+              )}
+
+              {stats.badgeHorizon === null && stats.monthCount > 0 && (
+                <div
+                  role="note"
+                  className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200/90"
+                >
+                  Loaded window has{' '}
+                  <span className="font-mono font-semibold">
+                    {(stats.monthCount / 12).toFixed(1)} yrs ({stats.monthCount} mos)
+                  </span>{' '}
+                  — at least <span className="font-mono font-semibold">10 yrs (120 mos)</span> is
+                  needed for full SWR/PWR cohorts. Hide shorter-history series or extend the date
+                  range to populate these tables; partial start-year cohorts are shown below.
                 </div>
               )}
 
