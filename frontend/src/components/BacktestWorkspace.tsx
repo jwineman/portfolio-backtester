@@ -13,6 +13,7 @@ import { ExportBacktestMenu } from './ExportBacktestMenu';
 import { MetricsTable } from './MetricsTable';
 import { PortfolioBuilder } from './PortfolioBuilder';
 import { RebalanceHistory } from './RebalanceHistory';
+import { ReturnsAnalysisCard } from './ReturnsAnalysisCard';
 import { RollingMetricsCard } from './RollingMetricsCard';
 import { StrategyKpiStrip } from './StrategyKpiStrip';
 import { ExposureAllocationSection } from './StrategyTelemetryChart';
@@ -343,6 +344,12 @@ export function BacktestWorkspace() {
                       className="mt-3"
                       data={chartView ?? commonView}
                       hidden={hiddenSeries}
+                    />
+                    <ReturnsAnalysisCard
+                      className="mt-3"
+                      data={chartView ?? commonView}
+                      hidden={hiddenSeries}
+                      selectedKey={selectedStrategy?.key ?? ''}
                     />
                     <CorrelationMatrixCard
                       className="mt-3"
