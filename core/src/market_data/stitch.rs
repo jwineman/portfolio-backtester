@@ -55,30 +55,75 @@ fn collect_source_symbols_recursive(
     best_depth.insert(ticker.to_string(), depth);
 
     let source = catalog.resolve_price_source(ticker);
-    let primary = source.primary_symbol().to_string();
-    if seen.insert(primary.clone()) {
-        out.push(primary.clone());
+    if !matches!(source, PriceSource::DateSwitch(_)) {
+        let primary = source.primary_symbol().to_string();
+        if !primary.is_empty() && seen.insert(primary.clone()) {
+            out.push(primary);
+        }
     }
 
-    if let PriceSource::Proxy { source_symbol, .. } = &source {
-        collect_source_symbols_recursive(
-            source_symbol,
-            catalog,
-            depth + 1,
-            visiting,
-            best_depth,
-            seen,
-            out,
-        );
-    } else if let PriceSource::Live {
-        backfill: Some(backfill),
-        ..
-    } = &source
-    {
-        match &backfill.source {
-            BackfillSource::Ticker { symbol } => {
+    match &source {
+        PriceSource::Proxy { source_symbol, .. } => {
+            collect_source_symbols_recursive(
+                source_symbol,
+                catalog,
+                depth + 1,
+                visiting,
+                best_depth,
+                seen,
+                out,
+            );
+        }
+        PriceSource::Live {
+            backfill: Some(backfill),
+            ..
+        } => {
+            collect_backfill_deps(
+                &backfill.source,
+                catalog,
+                depth,
+                visiting,
+                best_depth,
+                seen,
+                out,
+            );
+        }
+        PriceSource::DateSwitch(rule) => {
+            collect_backfill_deps(&rule.prior, catalog, depth, visiting, best_depth, seen, out);
+            collect_backfill_deps(&rule.after, catalog, depth, visiting, best_depth, seen, out);
+        }
+        PriceSource::Live { backfill: None, .. } => {}
+    }
+
+    visiting.remove(ticker);
+}
+
+fn collect_backfill_deps(
+    bf_source: &BackfillSource,
+    catalog: &AssetCatalog,
+    depth: usize,
+    visiting: &mut HashSet<String>,
+    best_depth: &mut HashMap<String, usize>,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<String>,
+) {
+    match bf_source {
+        BackfillSource::Ticker { symbol } => {
+            collect_source_symbols_recursive(
+                symbol,
+                catalog,
+                depth + 1,
+                visiting,
+                best_depth,
+                seen,
+                out,
+            );
+        }
+        BackfillSource::StoredIndex { .. } => {}
+        BackfillSource::Portfolio { portfolio, .. } => {
+            for leaf in portfolio.leaf_tickers() {
                 collect_source_symbols_recursive(
-                    symbol,
+                    &leaf,
                     catalog,
                     depth + 1,
                     visiting,
@@ -87,27 +132,11 @@ fn collect_source_symbols_recursive(
                     out,
                 );
             }
-            BackfillSource::StoredIndex { .. } => {}
-            BackfillSource::Portfolio { portfolio, .. } => {
-                for leaf in portfolio.leaf_tickers() {
-                    collect_source_symbols_recursive(
-                        &leaf,
-                        catalog,
-                        depth + 1,
-                        visiting,
-                        best_depth,
-                        seen,
-                        out,
-                    );
-                }
-                if seen.insert(RISK_FREE_RATE_TICKER.to_string()) {
-                    out.push(RISK_FREE_RATE_TICKER.to_string());
-                }
+            if seen.insert(RISK_FREE_RATE_TICKER.to_string()) {
+                out.push(RISK_FREE_RATE_TICKER.to_string());
             }
         }
     }
-
-    visiting.remove(ticker);
 }
 
 pub(super) fn deduplicated_source_symbols(
@@ -153,30 +182,72 @@ fn collect_backfill_index_symbols_recursive(
     best_depth.insert(ticker.to_string(), depth);
 
     let source = catalog.resolve_price_source(ticker);
-    if let PriceSource::Proxy { source_symbol, .. } = &source {
-        collect_backfill_index_symbols_recursive(
-            source_symbol,
-            catalog,
-            depth + 1,
-            visiting,
-            best_depth,
-            seen,
-            out,
-        );
-    } else if let PriceSource::Live {
-        backfill: Some(backfill),
-        ..
-    } = &source
-    {
-        match &backfill.source {
-            BackfillSource::StoredIndex { symbol } => {
-                if seen.insert(symbol.clone()) {
-                    out.push(symbol.clone());
-                }
+    match &source {
+        PriceSource::Proxy { source_symbol, .. } => {
+            collect_backfill_index_symbols_recursive(
+                source_symbol,
+                catalog,
+                depth + 1,
+                visiting,
+                best_depth,
+                seen,
+                out,
+            );
+        }
+        PriceSource::Live {
+            backfill: Some(backfill),
+            ..
+        } => {
+            collect_index_deps(
+                &backfill.source,
+                catalog,
+                depth,
+                visiting,
+                best_depth,
+                seen,
+                out,
+            );
+        }
+        PriceSource::DateSwitch(rule) => {
+            collect_index_deps(&rule.prior, catalog, depth, visiting, best_depth, seen, out);
+            collect_index_deps(&rule.after, catalog, depth, visiting, best_depth, seen, out);
+        }
+        PriceSource::Live { backfill: None, .. } => {}
+    }
+
+    visiting.remove(ticker);
+}
+
+fn collect_index_deps(
+    bf_source: &BackfillSource,
+    catalog: &AssetCatalog,
+    depth: usize,
+    visiting: &mut HashSet<String>,
+    best_depth: &mut HashMap<String, usize>,
+    seen: &mut HashSet<String>,
+    out: &mut Vec<String>,
+) {
+    match bf_source {
+        BackfillSource::StoredIndex { symbol } => {
+            if seen.insert(symbol.clone()) {
+                out.push(symbol.clone());
             }
-            BackfillSource::Ticker { symbol } => {
+        }
+        BackfillSource::Ticker { symbol } => {
+            collect_backfill_index_symbols_recursive(
+                symbol,
+                catalog,
+                depth + 1,
+                visiting,
+                best_depth,
+                seen,
+                out,
+            );
+        }
+        BackfillSource::Portfolio { portfolio, .. } => {
+            for leaf in portfolio.leaf_tickers() {
                 collect_backfill_index_symbols_recursive(
-                    symbol,
+                    &leaf,
                     catalog,
                     depth + 1,
                     visiting,
@@ -185,23 +256,8 @@ fn collect_backfill_index_symbols_recursive(
                     out,
                 );
             }
-            BackfillSource::Portfolio { portfolio, .. } => {
-                for leaf in portfolio.leaf_tickers() {
-                    collect_backfill_index_symbols_recursive(
-                        &leaf,
-                        catalog,
-                        depth + 1,
-                        visiting,
-                        best_depth,
-                        seen,
-                        out,
-                    );
-                }
-            }
         }
     }
-
-    visiting.remove(ticker);
 }
 
 pub(super) fn deduplicated_backfill_symbols(
@@ -272,7 +328,35 @@ fn is_valid_price_bar(bar: &DailyBar) -> bool {
 /// `fee_drag_bps` is signed: positive values deduct an annual expense ratio drag from pre-inception
 /// returns (e.g. `+25` bps for ETF fees vs a fee-free academic index), while negative values add
 /// back annual fee savings (e.g. `-75` bps when backfilling a cheaper ETF with pricier mutual funds).
+/// Applies a signed annualized expense/fee-drag adjustment (`fee_drag_bps`, positive = drag,
+/// negative = fee credit) smoothly across a daily bar series, matching `stitch_pre_inception_bars`.
 #[must_use]
+pub fn apply_fee_drag_to_bars(bars: Vec<DailyBar>, fee_drag_bps: f64) -> Vec<DailyBar> {
+    if !fee_drag_bps.is_finite() || fee_drag_bps.abs() == 0.0 || bars.is_empty() {
+        return bars;
+    }
+    let annual_fee = (fee_drag_bps / 10_000.0).clamp(-0.25, 0.25);
+    let anchor_date = NaiveDate::parse_from_str(&bars[0].date, "%Y-%m-%d").ok();
+    bars.into_iter()
+        .map(|bar| {
+            let mult = if let (Some(a_dt), Ok(b_dt)) = (
+                anchor_date,
+                NaiveDate::parse_from_str(&bar.date, "%Y-%m-%d"),
+            ) {
+                let dt_years = ((b_dt - a_dt).num_days().max(0) as f64) / 365.25;
+                (1.0 - annual_fee).powf(dt_years)
+            } else {
+                1.0
+            };
+            DailyBar {
+                date: bar.date,
+                close: bar.close * mult,
+                adj_close: bar.adj_close * mult,
+            }
+        })
+        .collect()
+}
+
 pub fn stitch_pre_inception_bars(
     live_bars: &[DailyBar],
     backfill_bars: &[DailyBar],
@@ -372,15 +456,70 @@ fn resolve_ticker_bars_recursive(
     }
 
     let source = catalog.resolve_price_source(ticker);
-    let primary_sym = source.primary_symbol();
-    let Some((series, _)) = series_by_source.get(primary_sym) else {
-        ctx.resolved_tickers.insert(ticker.to_string(), None);
-        return None;
-    };
-
     let resolved = match source {
-        PriceSource::Proxy { source_symbol, .. } => {
-            if let Some(chained) = resolve_ticker_bars_recursive(
+        PriceSource::DateSwitch(rule) => {
+            let resolve_leg = |leg: &BackfillSource,
+                               key: String,
+                               max_end: Option<&str>,
+                               c: &mut SynthesisContext|
+             -> Option<Vec<DailyBar>> {
+                match leg {
+                    BackfillSource::StoredIndex { .. } => backfills_by_source.get(&key).cloned(),
+                    BackfillSource::Ticker { symbol } => resolve_ticker_bars_recursive(
+                        symbol,
+                        series_by_source,
+                        backfills_by_source,
+                        catalog,
+                        depth + 1,
+                        c,
+                    ),
+                    BackfillSource::Portfolio {
+                        portfolio,
+                        inception_mode,
+                    } => backfills_by_source.get(&key).cloned().or_else(|| {
+                        synthesize_portfolio_bars_inner(
+                            portfolio.as_ref().clone(),
+                            *inception_mode,
+                            series_by_source,
+                            backfills_by_source,
+                            max_end,
+                            catalog,
+                            depth + 1,
+                            c,
+                        )
+                    }),
+                }
+            };
+            let prior_bars = resolve_leg(
+                &rule.prior,
+                rule.prior_lookup_key(ticker),
+                Some(rule.switch_date.as_str()),
+                ctx,
+            );
+            let after_bars = resolve_leg(&rule.after, rule.after_lookup_key(ticker), None, ctx);
+            match (prior_bars, after_bars) {
+                (Some(prior), Some(after)) => stitch_pre_inception_bars(
+                    &after,
+                    &prior,
+                    rule.fee_drag_bps,
+                    &SpliceBoundary::BeforeDate {
+                        date: rule.switch_date.clone(),
+                    },
+                )
+                .map(|(stitched, _)| stitched)
+                .or(Some(after)),
+                (None, Some(after)) => Some(after),
+                (Some(prior), None) => Some(apply_fee_drag_to_bars(prior, rule.fee_drag_bps)),
+                (None, None) => None,
+            }
+        }
+        PriceSource::Proxy {
+            source_symbol,
+            fee_drag_bps,
+            ..
+        } => {
+            let primary_sym = source_symbol.as_str();
+            let base = if let Some(chained) = resolve_ticker_bars_recursive(
                 &source_symbol,
                 series_by_source,
                 backfills_by_source,
@@ -390,13 +529,21 @@ fn resolve_ticker_bars_recursive(
             ) {
                 Some(chained)
             } else {
-                Some(series.bars.clone())
-            }
+                series_by_source
+                    .get(primary_sym)
+                    .map(|(series, _)| series.bars.clone())
+            };
+            base.map(|bars| apply_fee_drag_to_bars(bars, fee_drag_bps))
         }
         PriceSource::Live {
+            symbol,
             backfill: Some(backfill),
             ..
         } => {
+            let Some((series, _)) = series_by_source.get(symbol.as_str()) else {
+                ctx.resolved_tickers.insert(ticker.to_string(), None);
+                return None;
+            };
             let bf_bars = match &backfill.source {
                 BackfillSource::StoredIndex { .. } => backfills_by_source
                     .get(&backfill.lookup_key(ticker))
@@ -447,7 +594,13 @@ fn resolve_ticker_bars_recursive(
                 Some(series.bars.clone())
             }
         }
-        PriceSource::Live { backfill: None, .. } => Some(series.bars.clone()),
+        PriceSource::Live {
+            symbol,
+            backfill: None,
+            ..
+        } => series_by_source
+            .get(symbol.as_str())
+            .map(|(series, _)| series.bars.clone()),
     };
 
     ctx.resolved_tickers
@@ -742,31 +895,44 @@ fn populate_ticker_backfills(
     let mut scheduled: HashSet<String> = HashSet::new();
 
     for ticker in logical_tickers {
-        let PriceSource::Live {
-            backfill: Some(backfill),
-            ..
-        } = catalog.resolve_price_source(ticker)
-        else {
-            continue;
+        let source = catalog.resolve_price_source(ticker);
+        let candidates: Vec<(String, String)> = match source {
+            PriceSource::Live {
+                backfill: Some(backfill),
+                ..
+            } => match backfill.source {
+                BackfillSource::Ticker { ref symbol } => {
+                    vec![(backfill.lookup_key(ticker), symbol.clone())]
+                }
+                _ => Vec::new(),
+            },
+            PriceSource::DateSwitch(rule) => {
+                let mut pairs = Vec::new();
+                if let BackfillSource::Ticker { ref symbol } = rule.prior {
+                    pairs.push((rule.prior_lookup_key(ticker), symbol.clone()));
+                }
+                if let BackfillSource::Ticker { ref symbol } = rule.after {
+                    pairs.push((rule.after_lookup_key(ticker), symbol.clone()));
+                }
+                pairs
+            }
+            _ => Vec::new(),
         };
 
-        let BackfillSource::Ticker { symbol } = &backfill.source else {
-            continue;
-        };
-        let key = backfill.lookup_key(ticker);
-        if backfills_by_source.contains_key(&key) || !scheduled.insert(key.clone()) {
-            continue;
-        }
-
-        if let Some(bars) = resolve_ticker_bars_recursive(
-            symbol,
-            series_by_source,
-            backfills_by_source,
-            catalog,
-            0,
-            ctx,
-        ) {
-            resolved_entries.push((key, bars));
+        for (key, symbol) in candidates {
+            if backfills_by_source.contains_key(&key) || !scheduled.insert(key.clone()) {
+                continue;
+            }
+            if let Some(bars) = resolve_ticker_bars_recursive(
+                &symbol,
+                series_by_source,
+                backfills_by_source,
+                catalog,
+                0,
+                ctx,
+            ) {
+                resolved_entries.push((key, bars));
+            }
         }
     }
 
@@ -786,46 +952,78 @@ fn populate_synthetic_backfills(
     let mut scheduled: HashSet<String> = HashSet::new();
 
     for ticker in logical_tickers {
-        let PriceSource::Live {
-            symbol,
-            backfill: Some(backfill),
-            ..
-        } = catalog.resolve_price_source(ticker)
-        else {
-            continue;
+        let source = catalog.resolve_price_source(ticker);
+        let jobs: Vec<(String, Portfolio, InceptionMode, Option<String>)> = match source {
+            PriceSource::Live {
+                symbol,
+                backfill: Some(backfill),
+                ..
+            } => {
+                let key = backfill.lookup_key(ticker);
+                match backfill.source {
+                    BackfillSource::Portfolio {
+                        portfolio,
+                        inception_mode,
+                    } => {
+                        let splice_cutoff = match &backfill.boundary {
+                            SpliceBoundary::BeforeDate { date } => Some(date.clone()),
+                            SpliceBoundary::LiveInception => series_by_source
+                                .get(&symbol)
+                                .and_then(|(s, _)| s.bars.first())
+                                .map(|b| b.date.clone()),
+                        };
+                        vec![(key, *portfolio, inception_mode, splice_cutoff)]
+                    }
+                    _ => Vec::new(),
+                }
+            }
+            PriceSource::DateSwitch(rule) => {
+                let mut out = Vec::new();
+                if let BackfillSource::Portfolio {
+                    ref portfolio,
+                    inception_mode,
+                } = rule.prior
+                {
+                    out.push((
+                        rule.prior_lookup_key(ticker),
+                        portfolio.as_ref().clone(),
+                        inception_mode,
+                        Some(rule.switch_date.clone()),
+                    ));
+                }
+                if let BackfillSource::Portfolio {
+                    ref portfolio,
+                    inception_mode,
+                } = rule.after
+                {
+                    out.push((
+                        rule.after_lookup_key(ticker),
+                        portfolio.as_ref().clone(),
+                        inception_mode,
+                        None,
+                    ));
+                }
+                out
+            }
+            _ => Vec::new(),
         };
 
-        let key = backfill.lookup_key(ticker);
-        let BackfillSource::Portfolio {
-            portfolio,
-            inception_mode,
-        } = backfill.source
-        else {
-            continue;
-        };
-        if backfills_by_source.contains_key(&key) || !scheduled.insert(key.clone()) {
-            continue;
-        }
-
-        let splice_cutoff = match &backfill.boundary {
-            SpliceBoundary::BeforeDate { date } => Some(date.as_str()),
-            SpliceBoundary::LiveInception => series_by_source
-                .get(&symbol)
-                .and_then(|(s, _)| s.bars.first())
-                .map(|b| b.date.as_str()),
-        };
-
-        if let Some(synthesized) = synthesize_portfolio_bars_inner(
-            *portfolio,
-            inception_mode,
-            series_by_source,
-            backfills_by_source,
-            splice_cutoff,
-            catalog,
-            0,
-            ctx,
-        ) {
-            synthesized_entries.push((key, synthesized));
+        for (key, portfolio, inception_mode, splice_cutoff) in jobs {
+            if backfills_by_source.contains_key(&key) || !scheduled.insert(key.clone()) {
+                continue;
+            }
+            if let Some(synthesized) = synthesize_portfolio_bars_inner(
+                portfolio,
+                inception_mode,
+                series_by_source,
+                backfills_by_source,
+                splice_cutoff.as_deref(),
+                catalog,
+                0,
+                ctx,
+            ) {
+                synthesized_entries.push((key, synthesized));
+            }
         }
     }
 
@@ -860,6 +1058,27 @@ pub(super) fn assemble_market_data(
     let mut coverage_by_ticker = HashMap::with_capacity(logical_tickers.len());
     for ticker in logical_tickers {
         let source = catalog.resolve_price_source(ticker);
+        if let PriceSource::DateSwitch(ref rule) = source {
+            let dummy_meta = crate::models::TickerMetadata::from_bars(ticker, None, None, &[], 0);
+            let dummy_series = PriceSeries {
+                bars: Vec::new(),
+                metadata: dummy_meta,
+                dividends: Vec::new(),
+                splits: Vec::new(),
+            };
+            let origin = series_by_source
+                .get(source.primary_symbol())
+                .map(|(_, o)| *o)
+                .unwrap_or(DataOrigin::Cache);
+            let (bars, coverage) =
+                source.materialize(ticker, dummy_series, origin, &backfills_by_source, None);
+            if !bars.is_empty() {
+                let _ = rule;
+                coverage_by_ticker.insert(ticker.clone(), coverage);
+                bars_by_ticker.insert(ticker.clone(), bars);
+            }
+            continue;
+        }
         let primary_sym = source.primary_symbol().to_string();
 
         if let Some((series, origin)) = series_by_source.get(&primary_sym) {

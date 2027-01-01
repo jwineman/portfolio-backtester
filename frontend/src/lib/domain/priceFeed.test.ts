@@ -315,4 +315,60 @@ describe('priceFeed domain & DefiLlama ticker normalization', () => {
       boundary: { kind: 'live_inception' },
     });
   });
+
+  it('validates, normalizes, and cycle-checks date_switch and proxy fee_drag_bps', () => {
+    const proxyRes = validatePriceFeedOverride({}, 'MYGLD', {
+      kind: 'proxy',
+      source_symbol: 'gld',
+      fee_drag_bps: -30,
+    });
+    expect(proxyRes.ok).toBe(true);
+    if (proxyRes.ok) {
+      expect(proxyRes.normalizedRule).toEqual({
+        kind: 'proxy',
+        source_symbol: 'GLD',
+        fee_drag_bps: -30,
+      });
+      expect(formatPriceFeedSummary(proxyRes.normalizedRule)).toContain('+30 bps/yr fee addback');
+    }
+
+    const switchRes = validatePriceFeedOverride({}, 'MYEQ', {
+      kind: 'date_switch',
+      prior: { kind: 'ticker', symbol: 'vfinx' },
+      after: { kind: 'ticker', symbol: 'voo' },
+      switch_date: '2010-09-07',
+      fee_drag_bps: -15,
+    });
+    expect(switchRes.ok).toBe(true);
+    if (switchRes.ok) {
+      expect(switchRes.normalizedRule).toEqual({
+        kind: 'date_switch',
+        prior: { kind: 'ticker', symbol: 'VFINX' },
+        after: { kind: 'ticker', symbol: 'VOO' },
+        switch_date: '2010-09-07',
+        fee_drag_bps: -15,
+      });
+      expect(formatPriceFeedSummary(switchRes.normalizedRule)).toContain('VFINX → VOO on 2010-09-07');
+    }
+
+    const cyclic = validatePriceFeedOverride(
+      {
+        AAA: {
+          kind: 'proxy',
+          source_symbol: 'MYEQ',
+        },
+      },
+      'MYEQ',
+      {
+        kind: 'date_switch',
+        prior: { kind: 'ticker', symbol: 'VFINX' },
+        after: { kind: 'ticker', symbol: 'AAA' },
+        switch_date: '2010-09-07',
+      }
+    );
+    expect(cyclic.ok).toBe(false);
+    if (!cyclic.ok) {
+      expect(cyclic.error).toContain('Cyclic');
+    }
+  });
 });
