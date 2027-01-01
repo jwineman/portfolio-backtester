@@ -324,6 +324,27 @@ fn format_short_strategy_tag(spec: &Strategy) -> String {
             }
             _ => format!("Trend {fast_lookback_days}/{slow_lookback_days}"),
         },
+        Strategy::TacticalRule {
+            combinator,
+            conditions,
+            cash_ticker,
+            ..
+        } => {
+            let count = conditions.len();
+            let joiner = match combinator {
+                backtester_core::strategy::TacticalCombinator::All => "AND",
+                backtester_core::strategy::TacticalCombinator::Any => "OR",
+            };
+            let base = if count == 1 {
+                "Tactical (1 rule)".to_string()
+            } else {
+                format!("Tactical ({count} {joiner})")
+            };
+            match cash_ticker {
+                Some(ticker) if !ticker.trim().is_empty() => format!("{base}→{ticker}"),
+                _ => base,
+            }
+        }
         Strategy::VolatilityTargeting { target_vol_pct, .. } => {
             format!("{}% vol", format_compact_number(*target_vol_pct, 1))
         }
@@ -857,6 +878,11 @@ impl ChartQuery {
 
         for bt in &self.custom_backtests {
             for ticker in bt.portfolio.leaf_tickers() {
+                if seen.insert(ticker.clone()) {
+                    tickers.push(ticker);
+                }
+            }
+            for ticker in bt.portfolio.signal_tickers() {
                 if seen.insert(ticker.clone()) {
                     tickers.push(ticker);
                 }

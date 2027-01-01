@@ -6,6 +6,7 @@
 mod calendar;
 mod rebalance;
 mod risk;
+mod tactical;
 #[cfg(test)]
 mod tests;
 mod trend;
@@ -29,6 +30,10 @@ use std::mem;
 
 /// Maximum allowed lookback window (trading days, ~10 years) for trend strategies.
 pub const MAX_LOOKBACK_DAYS: usize = 2520;
+/// Maximum allowed RSI lookback window (trading days, ~1 year) for tactical rule predicates.
+pub const MAX_RSI_LOOKBACK_DAYS: usize = 252;
+/// Maximum number of flat boolean conditions allowed in a single [`Strategy::TacticalRule`].
+pub const MAX_TACTICAL_CONDITIONS: usize = 4;
 /// Maximum allowed rolling lookback window (trading days, ~2 years) for volatility strategies.
 pub const MAX_VOL_LOOKBACK_DAYS: usize = 504;
 /// Maximum per-period DCA contribution or withdrawal amount.
@@ -382,6 +387,284 @@ pub enum StrategyPhase {
     RebalanceCheck,
 }
 
+/// Boolean combinator joining [`TacticalCondition`] predicates in a [`Strategy::TacticalRule`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum TacticalCombinator {
+    /// Every condition must evaluate to `true` (logical AND).
+    #[default]
+    All,
+    /// At least one condition must evaluate to `true` (logical OR).
+    Any,
+}
+
+/// Binary comparison operator used in [`TacticalCondition`] predicates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonOp {
+    Gt,
+    Lt,
+}
+
+/// Declarative single predicate evaluated by [`Strategy::TacticalRule`].
+///
+/// Missing bars or insufficient warmup history always evaluate to `true` (neutral risk-on)
+/// so signal tickers never truncate portfolio history.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum TacticalCondition {
+    PriceVsSma {
+        ticker: String,
+        lookback_days: usize,
+        op: ComparisonOp,
+    },
+    SmaCrossover {
+        ticker: String,
+        fast_lookback_days: usize,
+        slow_lookback_days: usize,
+        op: ComparisonOp,
+    },
+    RsiThreshold {
+        ticker: String,
+        lookback_days: usize,
+        op: ComparisonOp,
+        threshold: f64,
+    },
+    DrawdownThreshold {
+        ticker: String,
+        op: ComparisonOp,
+        threshold_pct: f64,
+    },
+    TickerLevel {
+        ticker: String,
+        op: ComparisonOp,
+        threshold: f64,
+    },
+}
+
+impl TacticalCondition {
+    /// Returns the signal ticker symbol referenced by this predicate.
+    #[must_use]
+    pub fn ticker(&self) -> &str {
+        match self {
+            Self::PriceVsSma { ticker, .. }
+            | Self::SmaCrossover { ticker, .. }
+            | Self::RsiThreshold { ticker, .. }
+            | Self::DrawdownThreshold { ticker, .. }
+            | Self::TickerLevel { ticker, .. } => ticker,
+        }
+    }
+
+    fn validate(&self, strategy_name: &str) -> Result<Self, BacktestError> {
+        match self {
+            Self::PriceVsSma {
+                ticker,
+                lookback_days,
+                op,
+            } => {
+                let norm = normalize_ticker(ticker)?;
+                if *lookback_days == 0 || *lookback_days > MAX_LOOKBACK_DAYS {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': SMA lookback must be between 1 and {MAX_LOOKBACK_DAYS} trading days."
+                    )));
+                }
+                Ok(Self::PriceVsSma {
+                    ticker: norm,
+                    lookback_days: *lookback_days,
+                    op: *op,
+                })
+            }
+            Self::SmaCrossover {
+                ticker,
+                fast_lookback_days,
+                slow_lookback_days,
+                op,
+            } => {
+                let norm = normalize_ticker(ticker)?;
+                if *fast_lookback_days == 0 || *slow_lookback_days == 0 {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': SMA crossover lookbacks must be at least 1 trading day."
+                    )));
+                }
+                if *fast_lookback_days >= *slow_lookback_days {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': fast SMA ({fast_lookback_days}d) must be shorter than slow SMA ({slow_lookback_days}d)."
+                    )));
+                }
+                if *slow_lookback_days > MAX_LOOKBACK_DAYS {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': slow SMA must not exceed {MAX_LOOKBACK_DAYS} trading days."
+                    )));
+                }
+                Ok(Self::SmaCrossover {
+                    ticker: norm,
+                    fast_lookback_days: *fast_lookback_days,
+                    slow_lookback_days: *slow_lookback_days,
+                    op: *op,
+                })
+            }
+            Self::RsiThreshold {
+                ticker,
+                lookback_days,
+                op,
+                threshold,
+            } => {
+                let norm = normalize_ticker(ticker)?;
+                if *lookback_days == 0 || *lookback_days > MAX_RSI_LOOKBACK_DAYS {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': RSI lookback must be between 1 and {MAX_RSI_LOOKBACK_DAYS} trading days."
+                    )));
+                }
+                if !threshold.is_finite() || !(0.0..=100.0).contains(threshold) {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': RSI threshold must be between 0 and 100."
+                    )));
+                }
+                Ok(Self::RsiThreshold {
+                    ticker: norm,
+                    lookback_days: *lookback_days,
+                    op: *op,
+                    threshold: *threshold,
+                })
+            }
+            Self::DrawdownThreshold {
+                ticker,
+                op,
+                threshold_pct,
+            } => {
+                let norm = normalize_ticker(ticker)?;
+                if !threshold_pct.is_finite() || !(0.0..=100.0).contains(threshold_pct) {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': drawdown threshold must be between 0% and 100%."
+                    )));
+                }
+                Ok(Self::DrawdownThreshold {
+                    ticker: norm,
+                    op: *op,
+                    threshold_pct: *threshold_pct,
+                })
+            }
+            Self::TickerLevel {
+                ticker,
+                op,
+                threshold,
+            } => {
+                let norm = normalize_ticker(ticker)?;
+                if !threshold.is_finite() {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{strategy_name}': ticker level threshold must be finite."
+                    )));
+                }
+                Ok(Self::TickerLevel {
+                    ticker: norm,
+                    op: *op,
+                    threshold: *threshold,
+                })
+            }
+        }
+    }
+
+    fn compile(&self, table: Option<&PriceTable>) -> CompiledTacticalCondition {
+        let id = |sym: &str| table.and_then(|t| t.id(sym));
+        match self {
+            Self::PriceVsSma {
+                ticker,
+                lookback_days,
+                op,
+            } => CompiledTacticalCondition::PriceVsSma {
+                ticker: ticker.clone(),
+                ticker_id: id(ticker),
+                lookback_days: *lookback_days,
+                op: *op,
+            },
+            Self::SmaCrossover {
+                ticker,
+                fast_lookback_days,
+                slow_lookback_days,
+                op,
+            } => CompiledTacticalCondition::SmaCrossover {
+                ticker: ticker.clone(),
+                ticker_id: id(ticker),
+                fast_lookback_days: *fast_lookback_days,
+                slow_lookback_days: *slow_lookback_days,
+                op: *op,
+            },
+            Self::RsiThreshold {
+                ticker,
+                lookback_days,
+                op,
+                threshold,
+            } => CompiledTacticalCondition::RsiThreshold {
+                ticker: ticker.clone(),
+                ticker_id: id(ticker),
+                lookback_days: *lookback_days,
+                op: *op,
+                threshold: *threshold,
+            },
+            Self::DrawdownThreshold {
+                ticker,
+                op,
+                threshold_pct,
+            } => CompiledTacticalCondition::DrawdownThreshold {
+                ticker: ticker.clone(),
+                ticker_id: id(ticker),
+                op: *op,
+                threshold_pct: *threshold_pct,
+            },
+            Self::TickerLevel {
+                ticker,
+                op,
+                threshold,
+            } => CompiledTacticalCondition::TickerLevel {
+                ticker: ticker.clone(),
+                ticker_id: id(ticker),
+                op: *op,
+                threshold: *threshold,
+            },
+        }
+    }
+}
+
+/// Pre-compiled predicate with interned [`TickerId`] for zero-allocation daily evaluation.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CompiledTacticalCondition {
+    PriceVsSma {
+        ticker: String,
+        ticker_id: Option<TickerId>,
+        lookback_days: usize,
+        op: ComparisonOp,
+    },
+    SmaCrossover {
+        ticker: String,
+        ticker_id: Option<TickerId>,
+        fast_lookback_days: usize,
+        slow_lookback_days: usize,
+        op: ComparisonOp,
+    },
+    RsiThreshold {
+        ticker: String,
+        ticker_id: Option<TickerId>,
+        lookback_days: usize,
+        op: ComparisonOp,
+        threshold: f64,
+    },
+    DrawdownThreshold {
+        ticker: String,
+        ticker_id: Option<TickerId>,
+        op: ComparisonOp,
+        threshold_pct: f64,
+    },
+    TickerLevel {
+        ticker: String,
+        ticker_id: Option<TickerId>,
+        op: ComparisonOp,
+        threshold: f64,
+    },
+}
+
 /// Discriminant tag for a [`Strategy`] emitted in response metadata so UI consumers never need to
 /// regex-parse human-readable strategy display names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -389,6 +672,7 @@ pub enum StrategyPhase {
 #[serde(rename_all = "snake_case")]
 pub enum StrategyKind {
     TrendFollowing,
+    TacticalRule,
     Dca,
     OneTimeCashflow,
     CashflowRouting,
@@ -411,6 +695,16 @@ pub enum Strategy {
         name: String,
         fast_lookback_days: usize,
         slow_lookback_days: usize,
+        check_frequency: TrendRebalanceFreq,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        cash_ticker: Option<String>,
+    },
+    TacticalRule {
+        name: String,
+        #[serde(default)]
+        combinator: TacticalCombinator,
+        conditions: Vec<TacticalCondition>,
         check_frequency: TrendRebalanceFreq,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
@@ -501,6 +795,14 @@ pub enum ActiveStrategy {
         cash_ticker: Option<String>,
         cash_ticker_id: Option<TickerId>,
     },
+    TacticalRule {
+        name: String,
+        combinator: TacticalCombinator,
+        conditions: Vec<CompiledTacticalCondition>,
+        check_frequency: TrendRebalanceFreq,
+        cash_ticker: Option<String>,
+        cash_ticker_id: Option<TickerId>,
+    },
     Dca {
         name: String,
         direction: CashFlowDirection,
@@ -555,7 +857,7 @@ impl ActiveStrategy {
         match self {
             Self::Dca { .. } | Self::OneTimeCashflow { .. } => StrategyPhase::CashFlow,
             Self::RiskParity { .. } => StrategyPhase::BaseAllocation,
-            Self::TrendFollowing { .. } => StrategyPhase::SignalOverlay,
+            Self::TrendFollowing { .. } | Self::TacticalRule { .. } => StrategyPhase::SignalOverlay,
             Self::VolatilityTargeting { .. }
             | Self::FixedRatioLeverage { .. }
             | Self::FixedDebtLeverage { .. } => StrategyPhase::RiskScaling,
@@ -590,6 +892,24 @@ impl ActiveStrategy {
                 name,
                 *fast_lookback_days,
                 *slow_lookback_days,
+                *check_frequency,
+                cash_ticker.as_deref(),
+                *cash_ticker_id,
+            ),
+            Self::TacticalRule {
+                name,
+                combinator,
+                conditions,
+                check_frequency,
+                cash_ticker,
+                cash_ticker_id,
+            } => tactical::apply_tactical_rule(
+                account,
+                plan,
+                ctx,
+                name,
+                *combinator,
+                conditions,
                 *check_frequency,
                 cash_ticker.as_deref(),
                 *cash_ticker_id,
@@ -769,6 +1089,26 @@ pub fn partition_strategies(
                     cash_ticker_id,
                 });
             }
+            Strategy::TacticalRule {
+                name,
+                combinator,
+                conditions,
+                check_frequency,
+                cash_ticker,
+            } => {
+                let cash_ticker_id = cash_ticker
+                    .as_deref()
+                    .and_then(|sym| table.and_then(|t| t.id(sym)));
+                let compiled_conditions = conditions.iter().map(|c| c.compile(table)).collect();
+                active.push(ActiveStrategy::TacticalRule {
+                    name: name.clone(),
+                    combinator: *combinator,
+                    conditions: compiled_conditions,
+                    check_frequency: *check_frequency,
+                    cash_ticker: cash_ticker.clone(),
+                    cash_ticker_id,
+                });
+            }
             Strategy::Dca {
                 name,
                 direction,
@@ -876,6 +1216,7 @@ impl Strategy {
     pub const fn kind(&self) -> StrategyKind {
         match self {
             Self::TrendFollowing { .. } => StrategyKind::TrendFollowing,
+            Self::TacticalRule { .. } => StrategyKind::TacticalRule,
             Self::Dca { .. } => StrategyKind::Dca,
             Self::OneTimeCashflow { .. } => StrategyKind::OneTimeCashflow,
             Self::CashflowRouting { .. } => StrategyKind::CashflowRouting,
@@ -894,6 +1235,7 @@ impl Strategy {
     pub fn name(&self) -> &str {
         match self {
             Self::TrendFollowing { name, .. }
+            | Self::TacticalRule { name, .. }
             | Self::Dca { name, .. }
             | Self::OneTimeCashflow { name, .. }
             | Self::CashflowRouting { name, .. }
@@ -917,7 +1259,7 @@ impl Strategy {
             | Self::DividendReinvestment { .. }
             | Self::TaxDrag { .. } => StrategyPhase::CashFlow,
             Self::RiskParity { .. } => StrategyPhase::BaseAllocation,
-            Self::TrendFollowing { .. } => StrategyPhase::SignalOverlay,
+            Self::TrendFollowing { .. } | Self::TacticalRule { .. } => StrategyPhase::SignalOverlay,
             Self::VolatilityTargeting { .. } | Self::Leverage { .. } => StrategyPhase::RiskScaling,
             Self::DriftBandRebalance { .. } | Self::TimeBasedRebalance { .. } => {
                 StrategyPhase::RebalanceCheck
@@ -963,6 +1305,35 @@ impl Strategy {
                     name: clean_name,
                     fast_lookback_days: *fast_lookback_days,
                     slow_lookback_days: *slow_lookback_days,
+                    check_frequency: *check_frequency,
+                    cash_ticker: normalized_cash,
+                })
+            }
+            Self::TacticalRule {
+                name,
+                combinator,
+                conditions,
+                check_frequency,
+                cash_ticker,
+            } => {
+                let clean_name = sanitize_strategy_name(name, "Tactical Rule");
+                if conditions.is_empty() || conditions.len() > MAX_TACTICAL_CONDITIONS {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{clean_name}': must define between 1 and {MAX_TACTICAL_CONDITIONS} conditions."
+                    )));
+                }
+                let mut normalized_conditions = Vec::with_capacity(conditions.len());
+                for cond in conditions {
+                    normalized_conditions.push(cond.validate(&clean_name)?);
+                }
+                let normalized_cash = match cash_ticker.as_deref().map(str::trim) {
+                    Some(raw) if !raw.is_empty() => Some(normalize_ticker(raw)?),
+                    _ => None,
+                };
+                Ok(Self::TacticalRule {
+                    name: clean_name,
+                    combinator: *combinator,
+                    conditions: normalized_conditions,
                     check_frequency: *check_frequency,
                     cash_ticker: normalized_cash,
                 })
@@ -1284,22 +1655,38 @@ impl Strategy {
         }
     }
 
-    /// Returns any extra market ticker required by this strategy (e.g. a trend cash-parking ETF).
+    /// Returns the defensive cash-parking ticker symbol used by this strategy, if any.
     #[must_use]
-    pub fn extra_ticker(&self) -> Option<&str> {
+    pub fn cash_ticker(&self) -> Option<&str> {
         match self {
-            Self::TrendFollowing { cash_ticker, .. } => cash_ticker.as_deref(),
-            Self::Dca { .. }
-            | Self::OneTimeCashflow { .. }
-            | Self::CashflowRouting { .. }
-            | Self::DriftBandRebalance { .. }
-            | Self::TimeBasedRebalance { .. }
-            | Self::RiskParity { .. }
-            | Self::VolatilityTargeting { .. }
-            | Self::Leverage { .. }
-            | Self::DividendReinvestment { .. }
-            | Self::TaxDrag { .. } => None,
+            Self::TrendFollowing { cash_ticker, .. } | Self::TacticalRule { cash_ticker, .. } => {
+                cash_ticker.as_deref()
+            }
+            _ => None,
         }
+    }
+
+    /// Returns signal-only market tickers read by this strategy (excluding `cash_ticker`).
+    #[must_use]
+    pub fn signal_tickers(&self) -> Vec<&str> {
+        match self {
+            Self::TacticalRule { conditions, .. } => {
+                conditions.iter().map(TacticalCondition::ticker).collect()
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    /// Returns all extra market tickers referenced by this strategy (cash-parking ETFs plus
+    /// signal-only tickers for [`Strategy::TacticalRule`]).
+    #[must_use]
+    pub fn extra_tickers(&self) -> Vec<&str> {
+        let mut out = Vec::new();
+        if let Some(cash) = self.cash_ticker() {
+            out.push(cash);
+        }
+        out.extend(self.signal_tickers());
+        out
     }
 
     /// Compiles and applies a single wire [`Strategy`] directly (convenience helper for tests;

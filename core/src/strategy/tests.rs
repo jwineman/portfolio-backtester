@@ -2118,3 +2118,366 @@ fn cashflow_routing_supports_current_weights_asset_and_priority_modes() {
     assert!((bu_out[0] - (-50.0)).abs() < 1e-6);
     assert!((bu_out[1] - (-250.0)).abs() < 1e-6);
 }
+
+#[test]
+fn tactical_rule_validation_and_max_one_per_node() {
+    // Empty conditions rejected
+    let empty = Strategy::TacticalRule {
+        name: "Empty".to_string(),
+        combinator: TacticalCombinator::All,
+        conditions: vec![],
+        check_frequency: TrendRebalanceFreq::Daily,
+        cash_ticker: None,
+    };
+    assert!(empty.validate().is_err());
+
+    // More than 4 conditions rejected
+    let too_many = Strategy::TacticalRule {
+        name: "Too Many".to_string(),
+        combinator: TacticalCombinator::All,
+        conditions: vec![
+            TacticalCondition::TickerLevel {
+                ticker: "^vix".to_string(),
+                op: ComparisonOp::Lt,
+                threshold: 30.0,
+            };
+            MAX_TACTICAL_CONDITIONS + 1
+        ],
+        check_frequency: TrendRebalanceFreq::Daily,
+        cash_ticker: None,
+    };
+    assert!(too_many.validate().is_err());
+
+    // Fast >= Slow SMA crossover rejected
+    let bad_cross = Strategy::TacticalRule {
+        name: "Bad Cross".to_string(),
+        combinator: TacticalCombinator::All,
+        conditions: vec![TacticalCondition::SmaCrossover {
+            ticker: "SPY".to_string(),
+            fast_lookback_days: 50,
+            slow_lookback_days: 50,
+            op: ComparisonOp::Gt,
+        }],
+        check_frequency: TrendRebalanceFreq::Weekly,
+        cash_ticker: None,
+    };
+    assert!(bad_cross.validate().is_err());
+
+    // RSI out of bounds rejected
+    let bad_rsi = Strategy::TacticalRule {
+        name: "Bad RSI".to_string(),
+        combinator: TacticalCombinator::All,
+        conditions: vec![TacticalCondition::RsiThreshold {
+            ticker: "SPY".to_string(),
+            lookback_days: 14,
+            op: ComparisonOp::Lt,
+            threshold: 120.0,
+        }],
+        check_frequency: TrendRebalanceFreq::Daily,
+        cash_ticker: None,
+    };
+    assert!(bad_rsi.validate().is_err());
+
+    // Drawdown out of bounds rejected
+    let bad_dd = Strategy::TacticalRule {
+        name: "Bad DD".to_string(),
+        combinator: TacticalCombinator::All,
+        conditions: vec![TacticalCondition::DrawdownThreshold {
+            ticker: "SPY".to_string(),
+            op: ComparisonOp::Lt,
+            threshold_pct: -5.0,
+        }],
+        check_frequency: TrendRebalanceFreq::Daily,
+        cash_ticker: None,
+    };
+    assert!(bad_dd.validate().is_err());
+
+    // Non-finite TickerLevel rejected
+    let bad_level = Strategy::TacticalRule {
+        name: "Bad Level".to_string(),
+        combinator: TacticalCombinator::All,
+        conditions: vec![TacticalCondition::TickerLevel {
+            ticker: "^VIX".to_string(),
+            op: ComparisonOp::Lt,
+            threshold: f64::NAN,
+        }],
+        check_frequency: TrendRebalanceFreq::Daily,
+        cash_ticker: None,
+    };
+    assert!(bad_level.validate().is_err());
+
+    // Valid rule normalizes tickers & splits cash_ticker vs signal_tickers
+    let valid = Strategy::TacticalRule {
+        name: "".to_string(),
+        combinator: TacticalCombinator::All,
+        conditions: vec![
+            TacticalCondition::PriceVsSma {
+                ticker: "spy".to_string(),
+                lookback_days: 200,
+                op: ComparisonOp::Gt,
+            },
+            TacticalCondition::TickerLevel {
+                ticker: "^vix".to_string(),
+                op: ComparisonOp::Lt,
+                threshold: 30.0,
+            },
+        ],
+        check_frequency: TrendRebalanceFreq::Monthly,
+        cash_ticker: Some(" bil ".to_string()),
+    }
+    .validate()
+    .expect("valid tactical rule");
+
+    assert_eq!(valid.name(), "Tactical Rule");
+    assert_eq!(valid.cash_ticker(), Some("BIL"));
+    assert_eq!(valid.signal_tickers(), vec!["SPY", "^VIX"]);
+    assert_eq!(valid.extra_tickers(), vec!["BIL", "SPY", "^VIX"]);
+
+    // Max 1 TacticalRule per node
+    let dup_node = Portfolio {
+        name: "Dup".to_string(),
+        slices: vec![PortfolioSlice {
+            target: AllocationTarget::Ticker {
+                symbol: "SPY".to_string(),
+            },
+            weight: 100.0,
+        }],
+        strategies: vec![valid.clone(), valid.clone()],
+    };
+    assert!(dup_node.validate().is_err());
+
+    // Nested sub-portfolio may attach its own TacticalRule and signal tickers stay out of leaf_tickers
+    let nested = Portfolio {
+        name: "Parent".to_string(),
+        slices: vec![PortfolioSlice {
+            target: AllocationTarget::Portfolio {
+                portfolio: Box::new(Portfolio {
+                    name: "Child".to_string(),
+                    slices: vec![PortfolioSlice {
+                        target: AllocationTarget::Ticker {
+                            symbol: "QQQ".to_string(),
+                        },
+                        weight: 100.0,
+                    }],
+                    strategies: vec![valid.clone()],
+                }),
+            },
+            weight: 100.0,
+        }],
+        strategies: vec![valid],
+    }
+    .validate()
+    .expect("nested tactical rule allowed");
+
+    assert_eq!(nested.leaf_tickers(), vec!["BIL", "QQQ"]);
+    assert_eq!(nested.signal_tickers(), vec!["SPY", "^VIX"]);
+    assert!(nested.has_telemetry_strategy());
+}
+
+#[test]
+fn tactical_rule_evaluates_all_condition_types_and_warmup_neutrality() {
+    let mut dates = Vec::new();
+    let mut d = NaiveDate::from_ymd_opt(2024, 1, 2).expect("date");
+    while dates.len() < 30 {
+        if d.weekday().num_days_from_monday() < 5 {
+            dates.push(d.format("%Y-%m-%d").to_string());
+        }
+        d = d.succ_opt().expect("next");
+    }
+
+    // SPY climbs 100 -> 120 (0..=19), then drops sharply to 90 (20..=29)
+    let mut spy = Vec::with_capacity(30);
+    let mut vix = Vec::with_capacity(30);
+    let mut bil = Vec::with_capacity(30);
+    for i in 0..30 {
+        if i <= 19 {
+            spy.push(100.0 + i as f64);
+            vix.push(18.0);
+        } else {
+            spy.push(119.0 - ((i - 19) as f64) * 3.0);
+            vix.push(35.0);
+        }
+        bil.push(100.0);
+    }
+
+    let mut map: BTreeMap<String, &[f64]> = BTreeMap::new();
+    map.insert("SPY".to_string(), &spy);
+    map.insert("^VIX".to_string(), &vix);
+    map.insert("BIL".to_string(), &bil);
+    let pt = make_price_table(&dates, &map, &map);
+
+    let make_ctx = |day_index: usize| MarketContext {
+        day_index,
+        sim_start_index: 0,
+        dates: pt.dates(),
+        prices: &pt,
+        cpi_scale: None,
+    };
+
+    // 1. PriceVsSma: warmup (day 1 with 5d SMA) -> true (risk-on)
+    let p_sma = vec![
+        TacticalCondition::PriceVsSma {
+            ticker: "SPY".to_string(),
+            lookback_days: 5,
+            op: ComparisonOp::Gt,
+        }
+        .compile(Some(&pt)),
+    ];
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &p_sma,
+        &make_ctx(1)
+    ));
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &p_sma,
+        &make_ctx(19)
+    ));
+    assert!(!tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &p_sma,
+        &make_ctx(29)
+    ));
+
+    // 2. SmaCrossover: fast 3 > slow 8
+    let cross = vec![
+        TacticalCondition::SmaCrossover {
+            ticker: "SPY".to_string(),
+            fast_lookback_days: 3,
+            slow_lookback_days: 8,
+            op: ComparisonOp::Gt,
+        }
+        .compile(Some(&pt)),
+    ];
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &cross,
+        &make_ctx(19)
+    ));
+    assert!(!tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &cross,
+        &make_ctx(29)
+    ));
+
+    // 3. RsiThreshold: pure uptrend at day 19 has RSI 100, pure downtrend at day 29 has low RSI
+    let rsi_high = vec![
+        TacticalCondition::RsiThreshold {
+            ticker: "SPY".to_string(),
+            lookback_days: 5,
+            op: ComparisonOp::Gt,
+            threshold: 70.0,
+        }
+        .compile(Some(&pt)),
+    ];
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &rsi_high,
+        &make_ctx(19)
+    ));
+    assert!(!tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &rsi_high,
+        &make_ctx(29)
+    ));
+    // Warmup day 2 with RSI(5) -> neutral true even for an impossible threshold
+    let rsi_impossible = vec![
+        TacticalCondition::RsiThreshold {
+            ticker: "SPY".to_string(),
+            lookback_days: 5,
+            op: ComparisonOp::Lt,
+            threshold: 1.0,
+        }
+        .compile(Some(&pt)),
+    ];
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &rsi_impossible,
+        &make_ctx(2)
+    ));
+
+    // 4. DrawdownThreshold: at day 19 peak=119 dd=0%; at day 29 price=89 dd~25.2%
+    let dd = vec![
+        TacticalCondition::DrawdownThreshold {
+            ticker: "SPY".to_string(),
+            op: ComparisonOp::Lt,
+            threshold_pct: 10.0,
+        }
+        .compile(Some(&pt)),
+    ];
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &dd,
+        &make_ctx(19)
+    ));
+    assert!(!tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &dd,
+        &make_ctx(29)
+    ));
+
+    // 5. TickerLevel + Missing ticker returns neutral true
+    let level_missing = vec![
+        TacticalCondition::TickerLevel {
+            ticker: "MISSING".to_string(),
+            op: ComparisonOp::Lt,
+            threshold: 0.0,
+        }
+        .compile(Some(&pt)),
+    ];
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &level_missing,
+        &make_ctx(29)
+    ));
+
+    // 6. Combinator All vs Any on day 29 (SPY < SMA5 is false, missing is true)
+    let mixed = vec![p_sma[0].clone(), level_missing[0].clone()];
+    assert!(!tactical::evaluate_tactical_signal(
+        TacticalCombinator::All,
+        &mixed,
+        &make_ctx(29)
+    ));
+    assert!(tactical::evaluate_tactical_signal(
+        TacticalCombinator::Any,
+        &mixed,
+        &make_ctx(29)
+    ));
+
+    // 7. Full apply_tactical_rule parks 100% into defensive cash_ticker BIL when risk-off
+    let spec = Portfolio {
+        name: "Tactical".to_string(),
+        slices: vec![PortfolioSlice {
+            target: AllocationTarget::Ticker {
+                symbol: "SPY".to_string(),
+            },
+            weight: 100.0,
+        }],
+        strategies: vec![Strategy::TacticalRule {
+            name: "VIX Guard".to_string(),
+            combinator: TacticalCombinator::All,
+            conditions: vec![TacticalCondition::TickerLevel {
+                ticker: "^VIX".to_string(),
+                op: ComparisonOp::Lt,
+                threshold: 30.0,
+            }],
+            check_frequency: TrendRebalanceFreq::Daily,
+            cash_ticker: Some("BIL".to_string()),
+        }],
+    }
+    .validate()
+    .expect("valid spec");
+
+    let live = Account::from_portfolio_indexed(&spec, 10_000.0, &pt, 0, &dates[0]).expect("init");
+    let (planned, plan) = apply_strategies_recursive(live, &make_ctx(29));
+    assert!(matches!(
+        &plan.action,
+        Some(crate::portfolio::Action::Rebalance(triggers))
+            if triggers.iter().any(|t| matches!(t, RebalanceTrigger::Signal { strategy } if strategy == "VIX Guard"))
+    ));
+    let dp = day_prices(&map, 29);
+    let after = plan.execute(&planned, &dp, &dates[29]).expect("execute");
+    let weights = after.leaf_weights_pct(&dp, &dates[29]).expect("weights");
+    assert!(weights.get("SPY").copied().unwrap_or(0.0) < 0.01);
+    assert!((weights.get("BIL").copied().unwrap_or(0.0) - 100.0).abs() < 0.01);
+}

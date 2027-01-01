@@ -389,6 +389,7 @@ impl Portfolio {
         let mut normalized_strategies = Vec::with_capacity(self.strategies.len());
         let mut has_risk_parity = false;
         let mut has_vol_targeting = false;
+        let mut has_tactical_rule = false;
         let mut has_dividend_reinvestment = false;
         let mut has_cashflow_routing = false;
         let mut has_tax_drag = false;
@@ -397,6 +398,14 @@ impl Portfolio {
         for strategy in &self.strategies {
             let valid_strategy = strategy.validate()?;
             match &valid_strategy {
+                Strategy::TacticalRule { .. } => {
+                    if has_tactical_rule {
+                        return Err(BacktestError::Validation(format!(
+                            "Portfolio '{name}' may attach at most one tactical rule strategy."
+                        )));
+                    }
+                    has_tactical_rule = true;
+                }
                 Strategy::RiskParity { .. } => {
                     if has_risk_parity {
                         return Err(BacktestError::Validation(format!(
@@ -457,7 +466,7 @@ impl Portfolio {
                 }
                 _ => {}
             }
-            if let Some(extra) = valid_strategy.extra_ticker() {
+            for extra in valid_strategy.extra_tickers() {
                 unique_tickers.insert(extra.to_string());
             }
             normalized_strategies.push(valid_strategy);
@@ -571,8 +580,8 @@ impl Portfolio {
 
     fn collect_leaf_tickers(&self, out: &mut BTreeSet<String>) {
         for strategy in &self.strategies {
-            if let Some(extra) = strategy.extra_ticker() {
-                out.insert(extra.to_string());
+            if let Some(cash) = strategy.cash_ticker() {
+                out.insert(cash.to_string());
             }
         }
         for slice in &self.slices {
@@ -583,6 +592,29 @@ impl Portfolio {
                 AllocationTarget::Portfolio { portfolio } => {
                     portfolio.collect_leaf_tickers(out);
                 }
+            }
+        }
+    }
+
+    /// Returns all unique signal-only market tickers referenced by tactical rules anywhere in this
+    /// portfolio tree. These tickers are fetched for signal evaluation without clamping the
+    /// portfolio's common start date.
+    #[must_use]
+    pub fn signal_tickers(&self) -> Vec<String> {
+        let mut out = BTreeSet::new();
+        self.collect_signal_tickers(&mut out);
+        out.into_iter().collect()
+    }
+
+    fn collect_signal_tickers(&self, out: &mut BTreeSet<String>) {
+        for strategy in &self.strategies {
+            for sig in strategy.signal_tickers() {
+                out.insert(sig.to_string());
+            }
+        }
+        for slice in &self.slices {
+            if let AllocationTarget::Portfolio { portfolio } = &slice.target {
+                portfolio.collect_signal_tickers(out);
             }
         }
     }
@@ -648,8 +680,8 @@ impl Portfolio {
     }
 
     /// Returns true if any node in this portfolio tree uses a continuous or regime strategy
-    /// (`RiskParity`, `VolatilityTargeting`, `Leverage`, or `TrendFollowing`) that benefits from
-    /// telemetry snapshots.
+    /// (`RiskParity`, `VolatilityTargeting`, `Leverage`, `TrendFollowing`, or `TacticalRule`)
+    /// that benefits from telemetry snapshots.
     #[must_use]
     pub fn has_telemetry_strategy(&self) -> bool {
         let local = self.strategies.iter().any(|s| {
@@ -659,6 +691,7 @@ impl Portfolio {
                     | Strategy::VolatilityTargeting { .. }
                     | Strategy::Leverage { .. }
                     | Strategy::TrendFollowing { .. }
+                    | Strategy::TacticalRule { .. }
             )
         });
         local

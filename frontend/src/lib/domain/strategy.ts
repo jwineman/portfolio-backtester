@@ -2,12 +2,15 @@ import type {
   BorrowRate,
   CashFlowDirection,
   CashflowRoutingMode,
+  ComparisonOp,
   DcaFrequency,
   LeverageCheckFreq,
   LeverageMode,
   RebalanceCadence,
   RebalanceSchedule,
   Strategy,
+  TacticalCombinator,
+  TacticalCondition,
   TrendRebalanceFreq,
   VolTargetMode,
 } from '../../types';
@@ -18,7 +21,95 @@ export const STRATEGIES_STORAGE_KEY = 'portfolio-backtester:saved-strategies:v1'
 export const MAX_SAVED_STRATEGIES = 20;
 export const MIN_VOL_LOOKBACK_DAYS = 5;
 export const MAX_VOL_LOOKBACK_DAYS = 504;
+export const MAX_TACTICAL_CONDITIONS = 4;
+export const MAX_RSI_LOOKBACK_DAYS = 252;
+export const MAX_LOOKBACK_DAYS = 2520;
 export const DEFAULT_BORROW_SPREAD_PCT = 1.5;
+
+const VALID_TACTICAL_COMBINATORS = new Set<TacticalCombinator>(['all', 'any']);
+const VALID_COMPARISON_OPS = new Set<ComparisonOp>(['gt', 'lt']);
+
+export function isValidTacticalCondition(raw: unknown): raw is TacticalCondition {
+  if (!raw || typeof raw !== 'object') return false;
+  const c = raw as Record<string, unknown>;
+  if (typeof c.ticker !== 'string' || c.ticker.trim().length === 0) return false;
+  if (typeof c.op !== 'string' || !VALID_COMPARISON_OPS.has(c.op as ComparisonOp)) return false;
+
+  switch (c.type) {
+    case 'price_vs_sma':
+      return (
+        typeof c.lookback_days === 'number' &&
+        Number.isInteger(c.lookback_days) &&
+        c.lookback_days >= 1 &&
+        c.lookback_days <= MAX_LOOKBACK_DAYS
+      );
+    case 'sma_crossover':
+      return (
+        typeof c.fast_lookback_days === 'number' &&
+        Number.isInteger(c.fast_lookback_days) &&
+        c.fast_lookback_days >= 1 &&
+        typeof c.slow_lookback_days === 'number' &&
+        Number.isInteger(c.slow_lookback_days) &&
+        c.slow_lookback_days > c.fast_lookback_days &&
+        c.slow_lookback_days <= MAX_LOOKBACK_DAYS
+      );
+    case 'rsi_threshold':
+      return (
+        typeof c.lookback_days === 'number' &&
+        Number.isInteger(c.lookback_days) &&
+        c.lookback_days >= 1 &&
+        c.lookback_days <= MAX_RSI_LOOKBACK_DAYS &&
+        typeof c.threshold === 'number' &&
+        Number.isFinite(c.threshold) &&
+        c.threshold >= 0 &&
+        c.threshold <= 100
+      );
+    case 'drawdown_threshold':
+      return (
+        typeof c.threshold_pct === 'number' &&
+        Number.isFinite(c.threshold_pct) &&
+        c.threshold_pct >= 0 &&
+        c.threshold_pct <= 100
+      );
+    case 'ticker_level':
+      return typeof c.threshold === 'number' && Number.isFinite(c.threshold);
+    default:
+      return false;
+  }
+}
+
+export function normalizeTacticalCondition(cond: TacticalCondition): TacticalCondition {
+  const ticker = normalizeTickerSymbol(cond.ticker);
+  switch (cond.type) {
+    case 'price_vs_sma':
+      return { ...cond, ticker };
+    case 'sma_crossover':
+      return { ...cond, ticker };
+    case 'rsi_threshold':
+      return { ...cond, ticker };
+    case 'drawdown_threshold':
+      return { ...cond, ticker };
+    case 'ticker_level':
+      return { ...cond, ticker };
+  }
+}
+
+export function formatTacticalConditionLabel(cond: TacticalCondition): string {
+  const sym = formatTickerDisplay(normalizeTickerSymbol(cond.ticker));
+  const op = cond.op === 'gt' ? '>' : '<';
+  switch (cond.type) {
+    case 'price_vs_sma':
+      return `${sym} ${op} SMA(${cond.lookback_days})`;
+    case 'sma_crossover':
+      return `${sym} SMA(${cond.fast_lookback_days}) ${op} SMA(${cond.slow_lookback_days})`;
+    case 'rsi_threshold':
+      return `${sym} RSI(${cond.lookback_days}) ${op} ${cond.threshold}`;
+    case 'drawdown_threshold':
+      return `${sym} DD ${op} ${cond.threshold_pct}%`;
+    case 'ticker_level':
+      return `${sym} ${op} ${cond.threshold}`;
+  }
+}
 
 const VALID_TREND_FREQS = new Set<TrendRebalanceFreq>(['daily', 'weekly', 'monthly']);
 const VALID_LEVERAGE_FREQS = new Set<LeverageCheckFreq>([
@@ -172,6 +263,22 @@ export function isValidStrategy(raw: unknown): raw is Strategy {
     );
   }
 
+  if (c.kind === 'tactical_rule') {
+    return (
+      typeof c.combinator === 'string' &&
+      VALID_TACTICAL_COMBINATORS.has(c.combinator as TacticalCombinator) &&
+      Array.isArray(c.conditions) &&
+      c.conditions.length >= 1 &&
+      c.conditions.length <= MAX_TACTICAL_CONDITIONS &&
+      c.conditions.every(isValidTacticalCondition) &&
+      typeof c.check_frequency === 'string' &&
+      VALID_TREND_FREQS.has(c.check_frequency as TrendRebalanceFreq) &&
+      (c.cash_ticker === undefined ||
+        c.cash_ticker === null ||
+        typeof c.cash_ticker === 'string')
+    );
+  }
+
   if (c.kind === 'dca') {
     const validEndDate =
       c.end_date === undefined ||
@@ -314,6 +421,25 @@ export function strategyKey(strategy: Strategy): string {
       return `risk_parity:${norm.vol_lookback_days}:${norm.check_frequency}`;
     case 'trend_following':
       return `trend_following:${norm.fast_lookback_days}:${norm.slow_lookback_days}:${norm.check_frequency}:${norm.cash_ticker ?? ''}`;
+    case 'tactical_rule': {
+      const condKeys = norm.conditions
+        .map((c) => {
+          switch (c.type) {
+            case 'price_vs_sma':
+              return `sma:${c.ticker}:${c.op}:${c.lookback_days}`;
+            case 'sma_crossover':
+              return `x:${c.ticker}:${c.op}:${c.fast_lookback_days}:${c.slow_lookback_days}`;
+            case 'rsi_threshold':
+              return `rsi:${c.ticker}:${c.op}:${c.lookback_days}:${c.threshold}`;
+            case 'drawdown_threshold':
+              return `dd:${c.ticker}:${c.op}:${c.threshold_pct}`;
+            case 'ticker_level':
+              return `lvl:${c.ticker}:${c.op}:${c.threshold}`;
+          }
+        })
+        .join('|');
+      return `tactical_rule:${norm.combinator}:${norm.check_frequency}:${norm.cash_ticker ?? ''}:${condKeys}`;
+    }
     case 'volatility_targeting':
       return `volatility_targeting:${norm.target_vol_pct}:${norm.vol_lookback_days}:${norm.target_mode}:${norm.check_frequency}`;
     case 'leverage': {
@@ -405,6 +531,15 @@ export function formatStrategyName(strategy: Strategy): string {
       const dest = cash ? ` → ${formatTickerDisplay(cash)}` : '';
       return `Trend ${strategy.fast_lookback_days}/${strategy.slow_lookback_days}d ${capitalizeWord(strategy.check_frequency)}${dest}`;
     }
+    case 'tactical_rule': {
+      const joiner = strategy.combinator === 'any' ? ' OR ' : ' AND ';
+      const expr = strategy.conditions.map(formatTacticalConditionLabel).join(joiner);
+      const cash = strategy.cash_ticker ? normalizeTickerSymbol(strategy.cash_ticker) : '';
+      const dest = cash ? ` → ${formatTickerDisplay(cash)}` : '';
+      const full = `Tactical: ${expr}${dest}`;
+      if (full.length <= 48) return full;
+      return `Tactical (${strategy.conditions.length} ${strategy.combinator === 'any' ? 'OR' : 'AND'})${dest}`;
+    }
     case 'volatility_targeting': {
       const modeSuffix = strategy.target_mode === 'breadth_scaled' ? ' Breadth' : '';
       return `Vol Target ${strategy.target_vol_pct}% ${strategy.vol_lookback_days}d ${capitalizeWord(strategy.check_frequency)}${modeSuffix}`;
@@ -469,6 +604,21 @@ export function normalizeStrategy(strategy: Strategy): Strategy {
     const cash = strategy.cash_ticker ? normalizeTickerSymbol(strategy.cash_ticker) : '';
     const cleaned: Strategy = {
       ...strategy,
+      cash_ticker: cash.length > 0 ? cash : null,
+    };
+    return {
+      ...cleaned,
+      name: formatStrategyName(cleaned).slice(0, 48),
+    };
+  }
+  if (strategy.kind === 'tactical_rule') {
+    const cash = strategy.cash_ticker ? normalizeTickerSymbol(strategy.cash_ticker) : '';
+    const cleaned: Strategy = {
+      kind: 'tactical_rule',
+      name: '',
+      combinator: strategy.combinator === 'any' ? 'any' : 'all',
+      conditions: strategy.conditions.map(normalizeTacticalCondition),
+      check_frequency: strategy.check_frequency,
       cash_ticker: cash.length > 0 ? cash : null,
     };
     return {
@@ -653,6 +803,13 @@ export function formatStrategySummary(strategy: Strategy): string {
       const dest = strategy.cash_ticker ? `→ ${strategy.cash_ticker}` : '→ Cash';
       return `Trend ${strategy.fast_lookback_days}d/${strategy.slow_lookback_days}d · ${strategy.check_frequency} ${dest}`;
     }
+    case 'tactical_rule': {
+      const joiner = strategy.combinator === 'any' ? ' OR ' : ' AND ';
+      const expr = strategy.conditions.map(formatTacticalConditionLabel).join(joiner);
+      const cash = strategy.cash_ticker ? normalizeTickerSymbol(strategy.cash_ticker) : '';
+      const dest = cash ? `→ ${formatTickerDisplay(cash)}` : '→ Cash';
+      return `${expr} · ${strategy.check_frequency} ${dest}`;
+    }
     case 'drift_band_rebalance':
       return `Rebalance · Drift ±${strategy.threshold_pct}%`;
     case 'time_based_rebalance': {
@@ -736,6 +893,7 @@ export function strategyPhaseRank(strategy: Strategy): number {
     case 'risk_parity':
       return 1;
     case 'trend_following':
+    case 'tactical_rule':
       return 2;
     case 'volatility_targeting':
     case 'leverage':
@@ -796,6 +954,16 @@ export function formatShortStrategyTag(strategy: Strategy): string {
     case 'trend_following': {
       const dest = strategy.cash_ticker ? `→${strategy.cash_ticker}` : '';
       return `Trend ${strategy.fast_lookback_days}/${strategy.slow_lookback_days}${dest}`;
+    }
+    case 'tactical_rule': {
+      const cash = strategy.cash_ticker ? normalizeTickerSymbol(strategy.cash_ticker) : '';
+      const dest = cash ? `→${formatTickerDisplay(cash)}` : '';
+      const joiner = strategy.combinator === 'any' ? 'OR' : 'AND';
+      const base =
+        strategy.conditions.length === 1
+          ? 'Tactical (1 rule)'
+          : `Tactical (${strategy.conditions.length} ${joiner})`;
+      return `${base}${dest}`;
     }
     case 'dividend_reinvestment':
       return strategy.policy === 'water_fill' ? 'Div Water-Fill' : 'DRIP';

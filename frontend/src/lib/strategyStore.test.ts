@@ -842,4 +842,57 @@ describe('strategyStore', () => {
     expect(strategyKey(routing)).toBe('cashflow_routing:asset:SGOV');
     expect(formatStrategyName(routing)).toBe('Cashflow Routing (SGOV)');
   });
+
+  it('validates, keys, and formats Tactical Rule strategies with multiple conditions', () => {
+    const rule: Strategy = {
+      kind: 'tactical_rule',
+      name: 'Ignored',
+      combinator: 'all',
+      conditions: [
+        { type: 'price_vs_sma', ticker: 'spy', lookback_days: 200, op: 'gt' },
+        { type: 'ticker_level', ticker: '^vix', op: 'lt', threshold: 30 },
+      ],
+      check_frequency: 'weekly',
+      cash_ticker: 'bil',
+    };
+    expect(isValidStrategy(rule)).toBe(true);
+    expect(isValidStrategy({ ...rule, conditions: [] })).toBe(false);
+    expect(
+      isValidStrategy({
+        ...rule,
+        conditions: [
+          {
+            type: 'sma_crossover',
+            ticker: 'SPY',
+            fast_lookback_days: 50,
+            slow_lookback_days: 50,
+            op: 'gt',
+          },
+        ],
+      })
+    ).toBe(false);
+    expect(
+      isValidStrategy({
+        ...rule,
+        conditions: [
+          { type: 'rsi_threshold', ticker: 'SPY', lookback_days: 14, op: 'lt', threshold: 101 },
+        ],
+      })
+    ).toBe(false);
+    expect(
+      isValidStrategy({
+        ...rule,
+        conditions: [
+          { type: 'drawdown_threshold', ticker: 'SPY', op: 'lt', threshold_pct: -1 },
+        ],
+      })
+    ).toBe(false);
+
+    expect(strategyKey(rule)).toBe(
+      'tactical_rule:all:weekly:BIL:sma:SPY:gt:200|lvl:^VIX:lt:30'
+    );
+    expect(formatStrategyName(rule)).toBe('Tactical: SPY > SMA(200) AND ^VIX < 30 → BIL');
+    expect(formatStrategySummary(rule)).toBe('SPY > SMA(200) AND ^VIX < 30 · weekly → BIL');
+    expect(formatPortfolioDisplayName('Core', [rule])).toBe('Core Tactical (2 AND)→BIL');
+  });
 });

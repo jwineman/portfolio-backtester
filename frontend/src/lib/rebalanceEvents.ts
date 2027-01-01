@@ -92,7 +92,7 @@ const DEFAULT_DRIFT_BAND_LABEL = 'Drift Band';
 export function strategyVisualKindFromTag(kind: StrategyKind): StrategyVisualKind {
   if (kind === 'volatility_targeting') return 'vol_targeting';
   if (kind === 'risk_parity') return 'risk_parity';
-  if (kind === 'trend_following') return 'trend_following';
+  if (kind === 'trend_following' || kind === 'tactical_rule') return 'trend_following';
   return 'discrete';
 }
 
