@@ -1,4 +1,4 @@
-import type { Portfolio, Strategy } from '../types';
+import type { Portfolio } from '../types';
 import { formatWeightPct } from '../utils';
 import {
   makePortfolioFormRowId,
@@ -8,44 +8,22 @@ import {
 import {
   isInlineTickerPortfolio,
   normalizePortfolio,
-  normalizeStrategy,
   portfolioKey,
 } from './strategyStore';
 import { formatTickerDisplay } from './tickerSymbol';
 
-export type ModelPresetCategory =
-  | 'Classic'
-  | 'Diversified'
-  | 'Return Stacked & Leverage'
-  | 'Quant & Adaptive';
-
-export const MODEL_PRESET_CATEGORIES: readonly ModelPresetCategory[] = [
-  'Classic',
-  'Diversified',
-  'Return Stacked & Leverage',
-  'Quant & Adaptive',
-];
-
 export interface ModelPortfolioPreset {
   readonly id: string;
   readonly name: string;
-  readonly category: ModelPresetCategory;
   readonly summary: string;
   readonly rebalanceNote: string;
   readonly portfolio: Portfolio;
 }
 
-const DRIFT_BAND_3_PCT: Strategy = normalizeStrategy({
-  kind: 'drift_band_rebalance',
-  name: '',
-  threshold_pct: 3,
-});
-
 export const MODEL_PORTFOLIO_PRESETS: readonly ModelPortfolioPreset[] = [
   {
     id: 'classic-60-40',
     name: 'Classic 60/40',
-    category: 'Classic',
     summary: 'Benchmark US stock and aggregate bond allocation for core long-term growth.',
     rebalanceNote: 'Annual',
     portfolio: normalizePortfolio({
@@ -59,7 +37,6 @@ export const MODEL_PORTFOLIO_PRESETS: readonly ModelPortfolioPreset[] = [
   {
     id: 'three-fund',
     name: 'Three-Fund',
-    category: 'Classic',
     summary: 'Low-cost Bogleheads core spanning US stocks, international stocks, and US bonds.',
     rebalanceNote: 'Annual',
     portfolio: normalizePortfolio({
@@ -74,7 +51,6 @@ export const MODEL_PORTFOLIO_PRESETS: readonly ModelPortfolioPreset[] = [
   {
     id: 'permanent-portfolio',
     name: 'Permanent Portfolio',
-    category: 'Classic',
     summary: 'Equal quarters in stocks, long bonds, gold, and T-bills across macro regimes.',
     rebalanceNote: 'Annual',
     portfolio: normalizePortfolio({
@@ -90,7 +66,6 @@ export const MODEL_PORTFOLIO_PRESETS: readonly ModelPortfolioPreset[] = [
   {
     id: 'golden-butterfly',
     name: 'Golden Butterfly',
-    category: 'Diversified',
     summary: 'Adds small-cap value and short Treasuries to balance growth and recession defense.',
     rebalanceNote: 'Annual',
     portfolio: normalizePortfolio({
@@ -107,7 +82,6 @@ export const MODEL_PORTFOLIO_PRESETS: readonly ModelPortfolioPreset[] = [
   {
     id: 'all-weather',
     name: 'All Weather',
-    category: 'Diversified',
     summary: 'Risk-balanced mix of equities, Treasuries, gold, and broad commodities.',
     rebalanceNote: 'Annual',
     portfolio: normalizePortfolio({
@@ -118,81 +92,6 @@ export const MODEL_PORTFOLIO_PRESETS: readonly ModelPortfolioPreset[] = [
         { kind: 'ticker', symbol: 'IEI', weight: 15 },
         { kind: 'ticker', symbol: 'GLD', weight: 7.5 },
         { kind: 'ticker', symbol: 'DBC', weight: 7.5 },
-      ],
-    }),
-  },
-  {
-    id: 'hfea',
-    name: 'HFEA',
-    category: 'Return Stacked & Leverage',
-    summary: 'High-octane 3x leveraged US equities paired with 3x long-duration Treasuries.',
-    rebalanceNote: 'Quarterly',
-    portfolio: normalizePortfolio({
-      name: 'HFEA',
-      slices: [
-        { kind: 'ticker', symbol: 'UPRO', weight: 55 },
-        { kind: 'ticker', symbol: 'TMF', weight: 45 },
-      ],
-    }),
-  },
-  {
-    id: 'ntsx-90-60',
-    name: 'NTSX (90/60)',
-    category: 'Return Stacked & Leverage',
-    summary: 'Built-in 90% US equities / 60% Treasuries inside a single capital-efficient ETF.',
-    rebalanceNote: 'Quarterly',
-    portfolio: normalizePortfolio({
-      name: 'NTSX (90/60)',
-      slices: [{ kind: 'ticker', symbol: 'NTSX', weight: 100 }],
-    }),
-  },
-  {
-    id: 'sharper-and-calmer',
-    name: 'Sharper & Calmer',
-    category: 'Quant & Adaptive',
-    summary: 'Momentum, managed futures, anti-beta, tail hedge, gold, and bitcoin with drift bands.',
-    rebalanceNote: 'Drift ±3%',
-    portfolio: normalizePortfolio({
-      name: 'Sharper & Calmer',
-      slices: [
-        { kind: 'ticker', symbol: 'SPMO', weight: 30 },
-        { kind: 'ticker', symbol: 'DBMF', weight: 20 },
-        { kind: 'ticker', symbol: 'BTAL', weight: 20 },
-        { kind: 'ticker', symbol: 'CAOS', weight: 10 },
-        { kind: 'ticker', symbol: 'GLDM', weight: 15 },
-        { kind: 'ticker', symbol: 'IBIT', weight: 5 },
-      ],
-      strategies: [DRIFT_BAND_3_PCT],
-    }),
-  },
-  {
-    id: 'atlas-base',
-    name: 'Atlas Base (Miller Momentum)',
-    category: 'Quant & Adaptive',
-    summary: 'Miller Momentum all-weather endurance build across value, gold, trend, and income.',
-    rebalanceNote: 'Annual',
-    portfolio: normalizePortfolio({
-      name: 'Atlas Base (Miller Momentum)',
-      slices: [
-        { kind: 'ticker', symbol: 'AVGV', weight: 25 },
-        { kind: 'ticker', symbol: 'IAU', weight: 25 },
-        { kind: 'ticker', symbol: 'DBMF', weight: 25 },
-        { kind: 'ticker', symbol: 'CBYYX', weight: 25 },
-      ],
-    }),
-  },
-  {
-    id: 'zenith',
-    name: 'Zenith (Miller Momentum)',
-    category: 'Quant & Adaptive',
-    summary: 'Dec 2026 112% notional equity/MF build pairing momentum, value, and return stacking.',
-    rebalanceNote: 'Annual',
-    portfolio: normalizePortfolio({
-      name: 'Zenith (Miller Momentum)',
-      slices: [
-        { kind: 'ticker', symbol: 'VFMO', weight: 30 },
-        { kind: 'ticker', symbol: 'AVNV', weight: 30 },
-        { kind: 'ticker', symbol: 'DBAR', weight: 40 },
       ],
     }),
   },

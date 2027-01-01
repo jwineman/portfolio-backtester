@@ -528,9 +528,11 @@ export function hydrateStoreFromUrlSearch(
           baseState.strategies,
           baseState.backtests
         );
-        const visibleStarterEntries = Object.fromEntries(
-          res.backtests.map((bt) => [backtestKey(bt), false])
-        );
+        const starterBenchmarks = collectUniqueBenchmarkTickers(res.backtests);
+        const visibleStarterEntries = Object.fromEntries([
+          ...starterBenchmarks.map((ticker) => [ticker, false]),
+          ...res.backtests.map((bt) => [backtestKey(bt), false]),
+        ]);
         return {
           state: res,
           hidden: { ...urlState.hidden, ...visibleStarterEntries },
