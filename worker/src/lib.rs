@@ -23,7 +23,9 @@ use backtester_core::catalog::AssetCatalog;
 use backtester_core::market_data::{
     DataStore, FreshnessPolicy, MarketData, PriceApi, PriceFeedRule,
 };
-use backtester_core::models::{BacktestRequest, RiskFreeRate};
+use backtester_core::models::{
+    BacktestRequest, PriceSnapshotRequest, PriceSnapshotResponse, RiskFreeRate,
+};
 use backtester_core::portfolio::Portfolio;
 use backtester_web::cpi;
 use backtester_web::og_chart;
@@ -49,7 +51,7 @@ const SPA_ROUTES: &[&str] = &[
     "/strategies",
     "/price-feeds",
 ];
-const HTML_CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
+const HTML_CSP: &str = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'none'";
 
 thread_local! {
     static SERIES_MEMORY_CACHE: Rc<BoundedSeriesCache> = Rc::new(BoundedSeriesCache::new(
@@ -404,6 +406,49 @@ async fn handle_backtest(mut req: Request, env: &Env) -> std::result::Result<Cac
     execute_backtest_with_cache(&body, &mem_cache.at(now), &price_api, &store, now).await
 }
 
+async fn handle_price_snapshot(
+    mut req: Request,
+    env: &Env,
+) -> std::result::Result<PriceSnapshotResponse, ApiError> {
+    let body: PriceSnapshotRequest = read_bounded_json(&mut req).await?;
+    let spec = body.portfolio.validate()?;
+    let catalog = AssetCatalog::default().with_overrides(&body.price_feeds)?;
+    let logical_tickers = body.required_tickers(&spec);
+    let now = now_unix_seconds();
+    let series_cache = SERIES_MEMORY_CACHE.with(Rc::clone);
+    let store = MemoryCachedDataStore::new(kv_store(env)?, &series_cache, now);
+    let price_api = CompositePriceApi::from_http(WorkerHttpClient);
+    let market_data = MarketData::load_with_catalog(
+        &logical_tickers,
+        &price_api,
+        &store,
+        now,
+        FreshnessPolicy::AppendIfStale,
+        &catalog,
+    )
+    .await?;
+    let cpi_points: Option<Vec<(String, f64)>> = if spec.has_inflation_indexed_dca() {
+        let fetched = cpi::load_cpi(&WorkerHttpClient, &store, now).await;
+        if let Some(reason) = fetched.failure_reason.as_deref() {
+            console_error!(
+                "{}",
+                serde_json::json!({
+                    "event": "cpi_fetch_fallback",
+                    "source": fetched.response.source,
+                    "reason": reason
+                })
+            );
+        }
+        (!fetched.response.points.is_empty()).then_some(fetched.response.points)
+    } else {
+        None
+    };
+    Ok(PriceSnapshotResponse::from_market_data(
+        &market_data,
+        cpi_points,
+    ))
+}
+
 fn parse_og_request(
     req: &Request,
 ) -> std::result::Result<(share::ChartQuery, Vec<String>, String), ApiError> {
@@ -550,6 +595,12 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         .post_async("/api/backtest", |req, ctx| async move {
             match handle_backtest(req, &ctx.env).await {
                 Ok(cached) => private_cached_json_ok(cached),
+                Err(err) => err.into_response(),
+            }
+        })
+        .post_async("/api/price-snapshot", |req, ctx| async move {
+            match handle_price_snapshot(req, &ctx.env).await {
+                Ok(snapshot) => json_ok(&snapshot),
                 Err(err) => err.into_response(),
             }
         })

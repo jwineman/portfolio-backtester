@@ -14,7 +14,9 @@ use backtester_core::backtest::{self, RISK_FREE_RATE_TICKER, RiskFreeSchedule};
 use backtester_core::catalog::AssetCatalog;
 use backtester_core::error::{BacktestError, MarketDataError, ParseError};
 use backtester_core::market_data::{FreshnessPolicy, MarketData};
-use backtester_core::models::{BacktestRequest, ErrorResponse};
+use backtester_core::models::{
+    BacktestRequest, ErrorResponse, PriceSnapshotRequest, PriceSnapshotResponse,
+};
 use backtester_web::cpi;
 use backtester_web::http::{HttpClient, HttpRequest, HttpResponse};
 use backtester_web::og_chart;
@@ -300,6 +302,54 @@ async fn handle_backtest(
     Ok(json_response(StatusCode::OK, json, "no-store"))
 }
 
+async fn handle_price_snapshot(
+    State(state): State<Arc<ServerState>>,
+    headers: HeaderMap,
+    bytes: Bytes,
+) -> Result<Response, ApiError> {
+    if !is_json_content_type(&headers) {
+        return Ok(error_response(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Content-Type must be application/json.",
+        ));
+    }
+
+    let body: PriceSnapshotRequest = serde_json::from_slice(&bytes)
+        .map_err(|_| ApiError::bad_request("Invalid JSON request body."))?;
+    let spec = body.portfolio.validate()?;
+    let catalog = AssetCatalog::default().with_overrides(&body.price_feeds)?;
+    let logical_tickers = body.required_tickers(&spec);
+    let price_api = CompositePriceApi::from_http(state.http.clone());
+    let now = now_unix_secs();
+
+    let market_data = MarketData::load_with_catalog(
+        &logical_tickers,
+        &price_api,
+        state.store.as_ref(),
+        now,
+        FreshnessPolicy::AppendIfStale,
+        &catalog,
+    )
+    .await?;
+    let cpi_points: Option<Vec<(String, f64)>> = if spec.has_inflation_indexed_dca() {
+        let fetched = backtester_web::cpi::load_cpi(&state.http, state.store.as_ref(), now).await;
+        if let Some(reason) = fetched.failure_reason.as_deref() {
+            eprintln!(
+                "warn: CPI fallback during price-snapshot ({}): {reason}",
+                fetched.response.source
+            );
+        }
+        (!fetched.response.points.is_empty()).then_some(fetched.response.points)
+    } else {
+        None
+    };
+    let snapshot = PriceSnapshotResponse::from_market_data(&market_data, cpi_points);
+    let json = serde_json::to_string(&snapshot)
+        .map_err(|e| ApiError::internal(format!("Failed to serialize price snapshot: {e}")))?;
+
+    Ok(json_response(StatusCode::OK, json, "no-store"))
+}
+
 async fn handle_og_chart(
     State(state): State<Arc<ServerState>>,
     RawQuery(raw_query): RawQuery,
@@ -334,6 +384,10 @@ pub fn build_router(state: Arc<ServerState>) -> Router {
             "/api/backtest",
             post(handle_backtest).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
         )
+        .route(
+            "/api/price-snapshot",
+            post(handle_price_snapshot).layer(DefaultBodyLimit::max(MAX_BODY_BYTES)),
+        )
         .route("/api/og-chart.png", get(handle_og_chart))
         .with_state(state)
 }
@@ -350,7 +404,7 @@ pub async fn run_server(addr: SocketAddr, state: Arc<ServerState>) -> Result<(),
     println!("Portfolio Backtester API listening on http://{addr}");
     println!("Cache directory: {}", state.store.root().display());
     println!(
-        "Endpoints: GET /api/health, GET /api/cpi, GET /api/search?q=..., POST /api/backtest, GET /api/og-chart.png"
+        "Endpoints: GET /api/health, GET /api/cpi, GET /api/search?q=..., POST /api/backtest, POST /api/price-snapshot, GET /api/og-chart.png"
     );
 
     let router = build_router(state);
@@ -622,6 +676,101 @@ mod tests {
         assert_eq!(warm_json["series_id"], "CPIAUCSL");
         assert_eq!(warm_json["points"].as_array().map(Vec::len), Some(2));
         assert_eq!(warm_json["last_date"], "2024-02-01");
+
+        let _ = tokio::fs::remove_dir_all(&dir).await;
+    }
+
+    #[tokio::test]
+    async fn axum_router_serves_price_snapshot_from_cache() {
+        let nonce = TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "backtester-axum-snapshot-test-{}-{nonce}",
+            std::process::id()
+        ));
+        let store = Arc::new(FileDataStore::new(&dir));
+        let now = now_unix_secs();
+        let bars = vec![
+            DailyBar {
+                date: "2024-01-02".to_string(),
+                close: 100.0,
+                adj_close: 100.0,
+            },
+            DailyBar {
+                date: "2024-01-03".to_string(),
+                close: 102.0,
+                adj_close: 102.0,
+            },
+        ];
+        store
+            .save_ticker(
+                &PriceSeries::new(
+                    "VT",
+                    Some("Vanguard Total World".into()),
+                    Some("USD".into()),
+                    bars,
+                    now,
+                ),
+                now,
+            )
+            .await
+            .expect("seed VT");
+        let irx_bars = vec![
+            DailyBar {
+                date: "2024-01-02".to_string(),
+                close: 5.2,
+                adj_close: 5.2,
+            },
+            DailyBar {
+                date: "2024-01-03".to_string(),
+                close: 5.1,
+                adj_close: 5.1,
+            },
+        ];
+        store
+            .save_ticker(
+                &PriceSeries::new(RISK_FREE_RATE_TICKER, None, None, irx_bars, now),
+                now,
+            )
+            .await
+            .expect("seed ^IRX");
+
+        let state = Arc::new(ServerState {
+            store,
+            http: ServerHttp::StubSearch(String::new()),
+        });
+        let router = build_router(state);
+        let payload = serde_json::json!({
+            "portfolio": {
+                "name": "Snapshot VT",
+                "slices": [{ "kind": "ticker", "symbol": "VT", "weight": 100.0 }],
+                "strategies": []
+            },
+            "risk_free_rate": { "kind": "historical" }
+        })
+        .to_string();
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/price-snapshot")
+                    .header("content-type", "application/json")
+                    .body(Body::from(payload))
+                    .expect("snapshot req"),
+            )
+            .await
+            .expect("snapshot resp");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body_bytes = to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .expect("snapshot body");
+        let snap: PriceSnapshotResponse =
+            serde_json::from_slice(&body_bytes).expect("valid snapshot json");
+        assert_eq!(snap.bars_by_ticker.get("VT").map(Vec::len), Some(2));
+        assert_eq!(
+            snap.bars_by_ticker.get(RISK_FREE_RATE_TICKER).map(Vec::len),
+            Some(2)
+        );
+        assert!(snap.coverage_by_ticker.contains_key("VT"));
 
         let _ = tokio::fs::remove_dir_all(&dir).await;
     }

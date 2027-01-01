@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "web-support", "worker", "cli"]
+members = ["core", "web-support", "worker", "cli", "wasm-core"]
 resolver = "2"
 
 [profile.release]

@@ -158,6 +158,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "backtester-wasm-core"
+version = "0.1.0"
+dependencies = [
+ "backtester-core",
+ "serde_json",
+]
+
+[[package]]
 name = "backtester-web"
 version = "0.1.0"
 dependencies = [

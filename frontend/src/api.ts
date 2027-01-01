@@ -1,4 +1,23 @@
-import type { BacktestRequest, BacktestResponse } from './types';
+import type { BacktestRequest, BacktestResponse, Portfolio, RiskFreeRate, TickerCoverage } from './types';
+
+export interface DailyBarDto {
+  date: string;
+  close: number;
+  adj_close: number;
+}
+
+export interface PriceSnapshotRequest {
+  portfolio: Portfolio;
+  risk_free_rate: RiskFreeRate;
+  include_benchmarks?: boolean;
+  price_feeds?: BacktestRequest['price_feeds'];
+}
+
+export interface PriceSnapshotResponse {
+  bars_by_ticker: Record<string, DailyBarDto[]>;
+  coverage_by_ticker: Record<string, TickerCoverage>;
+  cpi_points?: Array<[string, number]>;
+}
 
 export async function parseJsonResponse<T>(res: Response): Promise<T> {
   const text = await res.text();
@@ -29,6 +48,18 @@ export async function runBacktest(
   signal?: AbortSignal
 ): Promise<BacktestResponse> {
   return fetchJson<BacktestResponse>('/api/backtest', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+    ...(signal ? { signal } : {}),
+  });
+}
+
+export async function fetchPriceSnapshot(
+  req: PriceSnapshotRequest,
+  signal?: AbortSignal
+): Promise<PriceSnapshotResponse> {
+  return fetchJson<PriceSnapshotResponse>('/api/price-snapshot', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(req),
