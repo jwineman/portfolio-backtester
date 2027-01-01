@@ -22,6 +22,7 @@ import { DrawdownChart } from './DrawdownChart';
 import { DrawdownEpisodesCard } from './DrawdownEpisodesCard';
 import { EquityChart } from './EquityChart';
 import { ExportBacktestMenu } from './ExportBacktestMenu';
+import { FactorRegressionCard } from './FactorRegressionCard';
 import { MetricsTable } from './MetricsTable';
 import { PortfolioBuilder } from './PortfolioBuilder';
 import { RebalanceHistory } from './RebalanceHistory';
@@ -514,6 +515,14 @@ export function BacktestWorkspace() {
                       data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
                       selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                    />
+                    <FactorRegressionCard
+                      className="mt-3"
+                      data={effectiveChartView ?? effectiveView ?? commonView}
+                      hidden={hiddenSeries}
+                      selectedKey={effectiveSelectedStrategy?.key ?? ''}
+                      riskFreeRate={config.riskFreeRate}
+                      priceFeedOverrides={priceFeedOverrides}
                     />
                     <BacktestWindowStrip
                       startDate={commonView.start_date}
