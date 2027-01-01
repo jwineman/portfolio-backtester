@@ -5,8 +5,8 @@ export async function parseJsonResponse<T>(res: Response): Promise<T> {
   let data: unknown = null;
   try {
     data = text ? JSON.parse(text) : null;
-  } catch {
-    throw new Error(`Unexpected response from server (HTTP ${res.status})`);
+  } catch (err) {
+    throw new Error(`Unexpected response from server (HTTP ${res.status})`, { cause: err });
   }
 
   if (!res.ok) {

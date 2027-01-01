@@ -77,10 +77,12 @@ function normalizeChainAddress(network: OnChainNetworkSlug, rawAddress: string):
 }
 
 function parseExplorerUrl(trimmed: string): ParsedOnChainAsset | null {
+  if (!/^https?:\/\//i.test(trimmed)) return null;
   let url: URL;
   try {
     url = new URL(trimmed);
-  } catch {
+  } catch (err) {
+    console.warn('Failed to parse explorer URL.', err);
     return null;
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
@@ -216,7 +218,8 @@ export function getTickerDisplayLabelsVersion(): number {
 function readLabelStorage(): Storage | null {
   try {
     return typeof window !== 'undefined' ? window.localStorage : null;
-  } catch {
+  } catch (err) {
+    console.warn('Unable to access window.localStorage for display labels.', err);
     return null;
   }
 }
@@ -238,8 +241,8 @@ function hydrateDisplayLabelsFromStorage(): void {
       }
       if (rememberedDisplayLabels.size >= MAX_REMEMBERED_DISPLAY_LABELS) break;
     }
-  } catch {
-    // Ignore corrupt or restricted storage entries
+  } catch (err) {
+    console.warn('Failed to load ticker display labels from localStorage.', err);
   }
 }
 
@@ -252,8 +255,8 @@ function persistDisplayLabelsToStorage(): void {
       obj[k] = v;
     }
     storage.setItem(DISPLAY_LABELS_STORAGE_KEY, JSON.stringify(obj));
-  } catch {
-    // Ignore quota or privacy-mode storage errors
+  } catch (err) {
+    console.warn('Failed to persist ticker display labels to localStorage.', err);
   }
 }
 
@@ -331,8 +334,8 @@ export function clearRememberedTickerDisplayLabels(): void {
   const storage = readLabelStorage();
   try {
     storage?.removeItem(DISPLAY_LABELS_STORAGE_KEY);
-  } catch {
-    // Ignore storage cleanup errors
+  } catch (err) {
+    console.warn('Failed to clear ticker display labels from localStorage.', err);
   }
   if (hadEntries) {
     notifyDisplayLabelListeners();

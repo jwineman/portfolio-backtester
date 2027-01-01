@@ -46,7 +46,8 @@ export function getStorage(storage?: Storage): Storage | null {
   if (typeof window === 'undefined') return null;
   try {
     return window.localStorage;
-  } catch {
+  } catch (err) {
+    console.warn('Unable to access window.localStorage.', err);
     return null;
   }
 }
