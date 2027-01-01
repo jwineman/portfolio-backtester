@@ -4,11 +4,15 @@ use super::calendar::{
     ActiveRebalanceSchedule, should_trigger_cadence_rebalance_naive,
     should_trigger_dca_with_offset, should_trigger_interval_rebalance_naive,
 };
-use super::{CashFlowDirection, DRIFT_TIE_EPSILON, DcaFrequency, MarketContext, WEIGHT_EPSILON};
+use super::{
+    CashFlowDirection, CashflowRoutingMode, DRIFT_TIE_EPSILON, DcaFrequency, MarketContext,
+    WEIGHT_EPSILON,
+};
 use crate::portfolio::{
     Account, DOLLAR_EPSILON, DayTradePlan, REPORTABLE_DOLLAR_EPSILON, RebalanceTrigger,
     ZERO_DENOMINATOR_EPSILON,
 };
+use chrono::NaiveDate;
 
 fn build_water_fill_items(
     slice_values: &[f64],
@@ -138,19 +142,130 @@ pub(crate) fn water_fill_slice_deltas(
     deltas
 }
 
-pub(super) fn apply_dca(
+fn route_cashflow_deltas(
+    slice_values: &[f64],
+    active_weights: &[f64],
+    slice_labels: &[&str],
+    deployable: f64,
+    mode: Option<&CashflowRoutingMode>,
+) -> Vec<f64> {
+    let n = slice_values.len();
+    let mut deltas = vec![0.0; n];
+    if n == 0 || !deployable.is_finite() || deployable.abs() <= DOLLAR_EPSILON {
+        return deltas;
+    }
+
+    match mode.unwrap_or(&CashflowRoutingMode::TowardTarget) {
+        CashflowRoutingMode::TowardTarget => {
+            water_fill_slice_deltas(slice_values, active_weights, deployable)
+        }
+        CashflowRoutingMode::CurrentWeights => {
+            if deployable > 0.0 {
+                let value_sum: f64 = slice_values.iter().map(|v| v.max(0.0)).sum();
+                if value_sum > ZERO_DENOMINATOR_EPSILON {
+                    for (i, v) in slice_values.iter().enumerate() {
+                        deltas[i] = deployable * (v.max(0.0) / value_sum);
+                    }
+                    deltas
+                } else {
+                    water_fill_slice_deltas(slice_values, active_weights, deployable)
+                }
+            } else {
+                let target_out = -deployable;
+                let value_sum: f64 = slice_values.iter().map(|v| v.max(0.0)).sum();
+                if value_sum <= ZERO_DENOMINATOR_EPSILON {
+                    return deltas;
+                }
+                for (i, v) in slice_values.iter().enumerate() {
+                    let take = (target_out * (v.max(0.0) / value_sum)).min(v.max(0.0));
+                    deltas[i] = -take;
+                }
+                deltas
+            }
+        }
+        CashflowRoutingMode::Asset { ticker } => {
+            let match_idx = slice_labels
+                .iter()
+                .position(|lbl| lbl.eq_ignore_ascii_case(ticker));
+            let Some(idx) = match_idx else {
+                return water_fill_slice_deltas(slice_values, active_weights, deployable);
+            };
+            if deployable > 0.0 {
+                deltas[idx] = deployable;
+                deltas
+            } else {
+                let want = -deployable;
+                let avail = slice_values[idx].max(0.0);
+                let taken = want.min(avail);
+                deltas[idx] = -taken;
+                let leftover = want - taken;
+                if leftover > DOLLAR_EPSILON {
+                    let mut rem_vals = slice_values.to_vec();
+                    rem_vals[idx] = 0.0;
+                    let mut rem_weights = active_weights.to_vec();
+                    rem_weights[idx] = 0.0;
+                    let extra = water_fill_slice_deltas(&rem_vals, &rem_weights, -leftover);
+                    for i in 0..n {
+                        deltas[i] += extra[i];
+                    }
+                }
+                deltas
+            }
+        }
+        CashflowRoutingMode::PriorityTopDown => {
+            route_priority_deltas(slice_values, active_weights, deployable, false)
+        }
+        CashflowRoutingMode::PriorityBottomUp => {
+            route_priority_deltas(slice_values, active_weights, deployable, true)
+        }
+    }
+}
+
+fn route_priority_deltas(
+    slice_values: &[f64],
+    active_weights: &[f64],
+    deployable: f64,
+    reverse: bool,
+) -> Vec<f64> {
+    let n = slice_values.len();
+    let mut deltas = vec![0.0; n];
+    let order: Vec<usize> = if reverse {
+        (0..n).rev().collect()
+    } else {
+        (0..n).collect()
+    };
+
+    if deployable > 0.0 {
+        let target_idx = order
+            .iter()
+            .copied()
+            .find(|&i| active_weights[i] > ZERO_DENOMINATOR_EPSILON)
+            .unwrap_or(order[0]);
+        deltas[target_idx] = deployable;
+    } else {
+        let mut remaining = -deployable;
+        for idx in order {
+            if remaining <= DOLLAR_EPSILON {
+                break;
+            }
+            let avail = slice_values[idx].max(0.0);
+            if avail > DOLLAR_EPSILON {
+                let take = avail.min(remaining);
+                deltas[idx] = -take;
+                remaining -= take;
+            }
+        }
+    }
+    deltas
+}
+
+fn execute_cashflow(
     mut account: Account,
     mut plan: DayTradePlan,
     ctx: &MarketContext<'_>,
     direction: CashFlowDirection,
     amount: f64,
-    frequency: DcaFrequency,
 ) -> (Account, DayTradePlan) {
-    let sim_offset = ctx.sim_day_offset();
-    if !should_trigger_dca_with_offset(frequency, ctx.day_index, sim_offset, ctx.dates) {
-        return (account, plan);
-    }
-
     let current_val = ctx.portfolio_value(&account).max(0.0);
     let signed_flow = match direction {
         CashFlowDirection::Contribute => amount,
@@ -184,11 +299,87 @@ pub(super) fn apply_dca(
             .iter()
             .map(|h| h.active_target_weight.max(0.0))
             .collect();
-        let deltas = water_fill_slice_deltas(&slice_values, &active_weights, deployable);
+        let slice_labels: Vec<&str> = account.holdings.iter().map(|h| h.label()).collect();
+        let deltas = route_cashflow_deltas(
+            &slice_values,
+            &active_weights,
+            &slice_labels,
+            deployable,
+            account.policies.cashflow_routing.as_ref(),
+        );
         plan.request_slice_adjustments(account.holdings.len(), deltas);
     }
 
     (account, plan)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn apply_dca(
+    account: Account,
+    plan: DayTradePlan,
+    ctx: &MarketContext<'_>,
+    direction: CashFlowDirection,
+    amount: f64,
+    frequency: DcaFrequency,
+    end_date: Option<NaiveDate>,
+    annual_growth_pct: f64,
+    inflation_indexed: bool,
+) -> (Account, DayTradePlan) {
+    let sim_offset = ctx.sim_day_offset();
+    if let (Some(end), Some(&today)) = (end_date, ctx.dates.get(ctx.day_index))
+        && today > end
+    {
+        return (account, plan);
+    }
+    if !should_trigger_dca_with_offset(frequency, ctx.day_index, sim_offset, ctx.dates) {
+        return (account, plan);
+    }
+
+    let mut scaled_amount = amount;
+    if annual_growth_pct.abs() >= 1e-12
+        && let (Some(&today), Some(&start)) = (
+            ctx.dates.get(ctx.day_index),
+            ctx.dates.get(ctx.sim_start_index),
+        )
+    {
+        let elapsed_days = (today - start).num_days().max(0) as f64;
+        let years = elapsed_days / 365.25;
+        scaled_amount *= (1.0 + annual_growth_pct / 100.0).powf(years);
+    }
+    if inflation_indexed {
+        scaled_amount *= ctx.cpi_multiplier_at(ctx.day_index);
+    }
+
+    if !scaled_amount.is_finite() || scaled_amount <= DOLLAR_EPSILON {
+        return (account, plan);
+    }
+
+    execute_cashflow(account, plan, ctx, direction, scaled_amount)
+}
+
+pub(super) fn apply_one_time_cashflow(
+    account: Account,
+    plan: DayTradePlan,
+    ctx: &MarketContext<'_>,
+    direction: CashFlowDirection,
+    amount: f64,
+    target_date: NaiveDate,
+) -> (Account, DayTradePlan) {
+    let Some(&today) = ctx.dates.get(ctx.day_index) else {
+        return (account, plan);
+    };
+    if today < target_date {
+        return (account, plan);
+    }
+    let fired_already = ctx.sim_day_offset() > 0
+        && ctx
+            .dates
+            .get(ctx.day_index.saturating_sub(1))
+            .is_some_and(|&prev| prev >= target_date);
+    if fired_already {
+        return (account, plan);
+    }
+    execute_cashflow(account, plan, ctx, direction, amount)
 }
 
 fn worst_slice_drift(

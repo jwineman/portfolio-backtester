@@ -158,6 +158,9 @@ pub fn dca_contribute(amount: f64, frequency: DcaFrequency) -> Strategy {
         direction: CashFlowDirection::Contribute,
         amount,
         frequency,
+        end_date: None,
+        annual_growth_pct: 0.0,
+        inflation_indexed: false,
     }
     .validate()
     .expect("valid dca contribute")
@@ -169,6 +172,9 @@ pub fn dca_withdraw(amount: f64, frequency: DcaFrequency) -> Strategy {
         direction: CashFlowDirection::Withdraw,
         amount,
         frequency,
+        end_date: None,
+        annual_growth_pct: 0.0,
+        inflation_indexed: false,
     }
     .validate()
     .expect("valid dca withdraw")
@@ -285,6 +291,7 @@ impl TestMarket {
             sim_start_index: 0,
             dates: table.dates(),
             prices: &table,
+            cpi_scale: None,
         };
         apply_strategies_recursive(account, &ctx)
     }

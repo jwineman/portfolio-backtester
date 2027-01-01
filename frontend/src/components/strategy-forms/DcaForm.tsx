@@ -12,20 +12,33 @@ export function DcaForm({ strategies, onSave }: StrategySubFormProps) {
   const [direction, setDirection] = useState<CashFlowDirection>('contribute');
   const [amount, setAmount] = useState('');
   const [dcaFrequency, setDcaFrequency] = useState<DcaFrequency>('monthly');
+  const [showModifiers, setShowModifiers] = useState(false);
+  const [endDate, setEndDate] = useState('');
+  const [annualGrowthPct, setAnnualGrowthPct] = useState('');
+  const [inflationIndexed, setInflationIndexed] = useState(false);
 
   const amountNum = Number.parseFloat(amount);
   const isDcaValid = Number.isFinite(amountNum) && amountNum > 0;
   const showDcaError = amount.trim().length > 0 && !isDcaValid;
 
+  const trimmedGrowth = annualGrowthPct.trim();
+  const growthNum = trimmedGrowth.length > 0 ? Number.parseFloat(trimmedGrowth) : 0;
+  const isGrowthValid = Number.isFinite(growthNum) && growthNum >= -50 && growthNum <= 100;
+  const showGrowthError = trimmedGrowth.length > 0 && !isGrowthValid;
+
   const build = (useDefaults: boolean): Strategy | null => {
     const amt = resolveNumericField(amount, amountNum, isDcaValid, 500, useDefaults);
-    if (amt === null) return null;
+    if (amt === null || (!useDefaults && showGrowthError)) return null;
+    const trimmedEnd = endDate.trim();
     return withCanonicalName({
       kind: 'dca',
       name: '',
       direction,
       amount: amt,
       frequency: dcaFrequency,
+      ...(trimmedEnd ? { end_date: trimmedEnd } : {}),
+      ...(isGrowthValid && growthNum !== 0 ? { annual_growth_pct: growthNum } : {}),
+      ...(inflationIndexed ? { inflation_indexed: true } : {}),
     });
   };
 
@@ -34,7 +47,7 @@ export function DcaForm({ strategies, onSave }: StrategySubFormProps) {
       strategies={strategies}
       currentStrategy={build(false)}
       previewStrategy={build(true)}
-      hasValidationError={showDcaError}
+      hasValidationError={showDcaError || showGrowthError}
       onSave={onSave}
     >
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
@@ -98,6 +111,68 @@ export function DcaForm({ strategies, onSave }: StrategySubFormProps) {
         {showDcaError && (
           <p className="text-xs text-amber-400 sm:col-span-3">Amount must be greater than $0.</p>
         )}
+        <div className="sm:col-span-3">
+          <button
+            type="button"
+            aria-expanded={showModifiers}
+            onClick={() => setShowModifiers((prev) => !prev)}
+            className="text-[11px] font-medium text-emerald-400 transition hover:text-emerald-300"
+          >
+            {showModifiers ? 'Hide modifiers' : '+ End date, growth & CPI indexing'}
+          </button>
+          {showModifiers && (
+            <div className="mt-2.5 grid grid-cols-1 gap-3 rounded-lg border border-slate-800/80 bg-slate-950/60 p-3 sm:grid-cols-3">
+              <div>
+                <label
+                  htmlFor="dca-end-date"
+                  className="block text-[11px] font-medium text-slate-400"
+                >
+                  End Date (optional)
+                </label>
+                <input
+                  id="dca-end-date"
+                  type="date"
+                  value={endDate}
+                  onChange={(e) => setEndDate(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="dca-annual-growth"
+                  className="block text-[11px] font-medium text-slate-400"
+                >
+                  Annual Growth (%)
+                </label>
+                <input
+                  id="dca-annual-growth"
+                  type="number"
+                  min="-50"
+                  max="100"
+                  step="0.5"
+                  placeholder="0"
+                  value={annualGrowthPct}
+                  onChange={(e) => setAnnualGrowthPct(e.target.value)}
+                  className="tabular-nums mt-1 w-full rounded-lg border border-slate-700/80 bg-slate-950 px-2.5 py-1.5 font-mono text-xs text-slate-100 placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+              <label className="mt-5 flex items-center gap-2 text-[11px] font-medium text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={inflationIndexed}
+                  onChange={(e) => setInflationIndexed(e.target.checked)}
+                  className="h-3.5 w-3.5 rounded border-slate-600 bg-slate-950 text-emerald-500 focus:ring-emerald-500/40"
+                />
+                Inflation Indexed (CPI)
+              </label>
+              {showGrowthError && (
+                <p className="text-xs text-amber-400 sm:col-span-3">
+                  Annual growth must be between -50% and 100%.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
       </div>
     </StrategyFormFrame>
   );

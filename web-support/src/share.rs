@@ -230,6 +230,9 @@ fn format_short_strategy_tag(spec: &Strategy) -> String {
             direction,
             amount,
             frequency,
+            end_date,
+            annual_growth_pct,
+            inflation_indexed,
             ..
         } => {
             let amt = format!("${}", format_compact_number(*amount, 2));
@@ -243,8 +246,50 @@ fn format_short_strategy_tag(spec: &Strategy) -> String {
                 DcaFrequency::Monthly => "mo",
                 DcaFrequency::Quarterly => "qtr",
             };
-            format!("{prefix}{amt}/{freq}")
+            let mut tag = format!("{prefix}{amt}/{freq}");
+            if annual_growth_pct.abs() >= 1e-9 {
+                tag.push_str(&format!(
+                    " +{}%/yr",
+                    format_compact_number(*annual_growth_pct, 1)
+                ));
+            }
+            if *inflation_indexed {
+                tag.push_str(" CPI");
+            }
+            if let Some(end) = end_date.as_deref().filter(|s| !s.is_empty()) {
+                tag.push_str(&format!(" until {end}"));
+            }
+            tag
         }
+        Strategy::OneTimeCashflow {
+            direction,
+            amount,
+            date,
+            ..
+        } => {
+            let prefix = match direction {
+                CashFlowDirection::Withdraw => "-",
+                CashFlowDirection::Contribute => "+",
+            };
+            format!("{prefix}${} on {date}", format_compact_number(*amount, 2))
+        }
+        Strategy::CashflowRouting { mode, .. } => match mode {
+            backtester_core::strategy::CashflowRoutingMode::TowardTarget => {
+                "Route: Toward Target".to_string()
+            }
+            backtester_core::strategy::CashflowRoutingMode::CurrentWeights => {
+                "Route: Current Weights".to_string()
+            }
+            backtester_core::strategy::CashflowRoutingMode::Asset { ticker } => {
+                format!("Route: {ticker}")
+            }
+            backtester_core::strategy::CashflowRoutingMode::PriorityTopDown => {
+                "Route: Top-Down".to_string()
+            }
+            backtester_core::strategy::CashflowRoutingMode::PriorityBottomUp => {
+                "Route: Bottom-Up".to_string()
+            }
+        },
         Strategy::DriftBandRebalance { threshold_pct, .. } => {
             format!("±{}% rebalance", format_compact_number(*threshold_pct, 1))
         }

@@ -268,12 +268,19 @@ async fn handle_backtest(
     .await?;
     let rf_schedule =
         RiskFreeSchedule::from_rate(body.risk_free_rate, market_data.bars(RISK_FREE_RATE_TICKER));
-    let resp = backtest::run_portfolio_backtest_with_catalog(
+    let cpi_points: Option<Vec<(String, f64)>> = if spec.has_inflation_indexed_dca() {
+        let fetched = backtester_web::cpi::load_cpi(&state.http, state.store.as_ref(), now).await;
+        (!fetched.response.points.is_empty()).then_some(fetched.response.points)
+    } else {
+        None
+    };
+    let resp = backtest::run_portfolio_backtest_with_catalog_and_cpi(
         &body,
         spec,
         rf_schedule,
         &market_data,
         &catalog,
+        cpi_points.as_deref(),
     )?;
     let json = serde_json::to_string(&resp)
         .map_err(|e| ApiError::internal(format!("Failed to serialize backtest response: {e}")))?;

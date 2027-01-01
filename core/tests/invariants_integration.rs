@@ -275,6 +275,9 @@ fn every_strategy_across_every_portfolio_shape_conserves_value_and_produces_fini
                 direction: CashFlowDirection::Contribute,
                 amount: 100.0,
                 frequency: DcaFrequency::Weekly,
+                end_date: None,
+                annual_growth_pct: 0.0,
+                inflation_indexed: false,
             }],
         ),
         (
@@ -313,6 +316,9 @@ fn every_strategy_across_every_portfolio_shape_conserves_value_and_produces_fini
                     direction: CashFlowDirection::Contribute,
                     amount: 100.0,
                     frequency: DcaFrequency::Weekly,
+                    end_date: None,
+                    annual_growth_pct: 0.0,
+                    inflation_indexed: false,
                 },
                 Strategy::DriftBandRebalance {
                     name: "Drift ±5%".to_string(),

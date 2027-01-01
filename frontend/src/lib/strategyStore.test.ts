@@ -802,4 +802,44 @@ describe('strategyStore', () => {
       'Basic Trend Following Tax 37/20/15%'
     );
   });
+
+  it('validates, keys, and formats Cashflows v2 strategies (DCA modifiers, One-Time Cashflow, Cashflow Routing)', () => {
+    const dcaV2: Strategy = {
+      kind: 'dca',
+      name: 'Ignored',
+      direction: 'contribute',
+      amount: 500,
+      frequency: 'monthly',
+      end_date: '2030-12-31',
+      annual_growth_pct: 3,
+      inflation_indexed: true,
+    };
+    expect(isValidStrategy(dcaV2)).toBe(true);
+    expect(isValidStrategy({ ...dcaV2, end_date: 'bad-date' })).toBe(false);
+    expect(isValidStrategy({ ...dcaV2, annual_growth_pct: 120 })).toBe(false);
+    expect(strategyKey(dcaV2)).toBe('dca:contribute:500:monthly:2030-12-31:3:1');
+    expect(formatStrategyName(dcaV2)).toBe('DCA +$500 Monthly (+3%/yr CPI →2030-12-31)');
+    expect(formatStrategySummary(dcaV2)).toMatch(/CPI-indexed.*until 2030-12-31/i);
+
+    const oneTime: Strategy = {
+      kind: 'one_time_cashflow',
+      name: 'Ignored',
+      direction: 'withdraw',
+      amount: 2500,
+      date: '2024-06-15',
+    };
+    expect(isValidStrategy(oneTime)).toBe(true);
+    expect(isValidStrategy({ ...oneTime, date: '2024/06/15' })).toBe(false);
+    expect(strategyKey(oneTime)).toBe('one_time_cashflow:withdraw:2500:2024-06-15');
+    expect(formatStrategyName(oneTime)).toBe('One-Time -$2,500 2024-06-15');
+
+    const routing: Strategy = {
+      kind: 'cashflow_routing',
+      name: 'Ignored',
+      mode: { mode: 'asset', ticker: 'sgov' },
+    };
+    expect(isValidStrategy(routing)).toBe(true);
+    expect(strategyKey(routing)).toBe('cashflow_routing:asset:SGOV');
+    expect(formatStrategyName(routing)).toBe('Cashflow Routing (SGOV)');
+  });
 });

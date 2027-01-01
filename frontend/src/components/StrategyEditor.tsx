@@ -8,9 +8,11 @@ import {
 } from '../lib/strategyStore';
 import type { Strategy } from '../types';
 import { DisabledTooltip } from './DisabledTooltip';
+import { CashflowRoutingForm } from './strategy-forms/CashflowRoutingForm';
 import { DcaForm } from './strategy-forms/DcaForm';
 import { DividendForm } from './strategy-forms/DividendForm';
 import { LeverageForm } from './strategy-forms/LeverageForm';
+import { OneTimeCashflowForm } from './strategy-forms/OneTimeCashflowForm';
 import { RebalanceForm } from './strategy-forms/RebalanceForm';
 import { RiskParityForm } from './strategy-forms/RiskParityForm';
 import type { StrategySubFormProps } from './strategy-forms/StrategyFormFrame';
@@ -32,6 +34,8 @@ type StrategyCategory =
   | 'volatility_targeting'
   | 'leverage'
   | 'dca'
+  | 'one_time_cashflow'
+  | 'cashflow_routing'
   | 'dividend_reinvestment'
   | 'tax_drag';
 
@@ -42,6 +46,8 @@ const STRATEGY_CATEGORIES: ReadonlyArray<{ value: StrategyCategory; label: strin
   { value: 'volatility_targeting', label: 'Volatility Targeting' },
   { value: 'leverage', label: 'Leverage' },
   { value: 'dca', label: 'DCA (In / Out)' },
+  { value: 'one_time_cashflow', label: 'One-Time Cashflow' },
+  { value: 'cashflow_routing', label: 'Cashflow Routing' },
   { value: 'dividend_reinvestment', label: 'Dividends' },
   { value: 'tax_drag', label: 'Tax Drag' },
 ];
@@ -53,6 +59,8 @@ const STRATEGY_FORM_REGISTRY: Readonly<Record<StrategyCategory, ComponentType<St
   volatility_targeting: VolTargetForm,
   leverage: LeverageForm,
   dca: DcaForm,
+  one_time_cashflow: OneTimeCashflowForm,
+  cashflow_routing: CashflowRoutingForm,
   dividend_reinvestment: DividendForm,
   tax_drag: TaxDragForm,
 };

@@ -271,12 +271,19 @@ where
                 body.risk_free_rate,
                 market_data.bars(RISK_FREE_RATE_TICKER),
             );
-            let resp = backtest::run_portfolio_backtest_with_catalog(
+            let cpi_points: Option<Vec<(String, f64)>> = if spec.has_inflation_indexed_dca() {
+                let fetched = cpi::load_cpi(&WorkerHttpClient, store, now_unix_secs).await;
+                (!fetched.response.points.is_empty()).then_some(fetched.response.points)
+            } else {
+                None
+            };
+            let resp = backtest::run_portfolio_backtest_with_catalog_and_cpi(
                 body,
                 spec,
                 rf_schedule,
                 &market_data,
                 &catalog,
+                cpi_points.as_deref(),
             )?;
             serde_json::to_string(&resp).map_err(|e| ApiError::Internal {
                 detail: format!("Failed to serialize backtest response: {e}"),

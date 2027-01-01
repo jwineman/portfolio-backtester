@@ -206,6 +206,9 @@ fn mixed_age_lots_from_lump_sum_and_dca_split_st_and_lt_correctly_under_fifo_and
                 direction: CashFlowDirection::Contribute,
                 amount: 100.0,
                 frequency: DcaFrequency::Monthly,
+                end_date: None,
+                annual_growth_pct: 0.0,
+                inflation_indexed: false,
             },
             Strategy::DriftBandRebalance {
                 name: "Drift Band ±3%".to_string(),
@@ -272,6 +275,9 @@ fn hifo_never_realizes_more_gain_than_fifo_on_rising_prices_and_losses_offset_ga
             direction: CashFlowDirection::Contribute,
             amount: 250.0,
             frequency: DcaFrequency::Monthly,
+            end_date: None,
+            annual_growth_pct: 0.0,
+            inflation_indexed: false,
         },
         Strategy::DriftBandRebalance {
             name: "Drift Band ±4%".to_string(),

@@ -33,6 +33,20 @@ pub const MAX_LOOKBACK_DAYS: usize = 2520;
 pub const MAX_VOL_LOOKBACK_DAYS: usize = 504;
 /// Maximum per-period DCA contribution or withdrawal amount.
 pub const MAX_DCA_AMOUNT: f64 = 1e9;
+/// Minimum allowed annual DCA cashflow growth rate percentage (`-50%`).
+pub const MIN_DCA_ANNUAL_GROWTH_PCT: f64 = -50.0;
+/// Maximum allowed annual DCA cashflow growth rate percentage (`100%`).
+pub const MAX_DCA_ANNUAL_GROWTH_PCT: f64 = 100.0;
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_f64(value: &f64) -> bool {
+    value.abs() < 1e-12
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
+}
 /// Maximum interval in calendar days for time-based rebalancing (10 years).
 pub const MAX_REBALANCE_INTERVAL_DAYS: u32 = 3650;
 /// Minimum rolling lookback window (trading days) for volatility estimation.
@@ -106,6 +120,25 @@ pub enum RebalanceSchedule {
         start_date: String,
         interval_days: u32,
     },
+}
+
+/// Policy governing how external cash flows (`Dca` and `OneTimeCashflow`) are routed across
+/// slices of an [`Account`].
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum CashflowRoutingMode {
+    /// Water-fill deposits into the most underweight / withdraw from the most overweight active slices.
+    #[default]
+    TowardTarget,
+    /// Allocate proportionally to current slice market values (preserves current drift).
+    CurrentWeights,
+    /// Route cash flows into or out of a single holding ticker first (falling back to remaining slices on shortage).
+    Asset { ticker: String },
+    /// Route deposits to the first active slice; drain withdrawals sequentially from first to last.
+    PriorityTopDown,
+    /// Route deposits to the last active slice; drain withdrawals sequentially from last to first.
+    PriorityBottomUp,
 }
 
 /// Policy governing how cash dividends are reinvested across an [`Account`].
@@ -240,11 +273,13 @@ impl Default for MarginPolicy {
     }
 }
 
-/// Declarative account-level policies (dividend routing, annual tax drag, margin financing/cap)
-/// evaluated directly by [`Account`] and the backtest harness rather than as no-op daily strategies.
+/// Declarative account-level policies (dividend routing, cashflow routing, annual tax drag,
+/// margin financing/cap) evaluated directly by [`Account`] and the backtest harness rather than
+/// as no-op daily strategies.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AccountPolicies {
     pub dividend: Option<DividendPolicy>,
+    pub cashflow_routing: Option<CashflowRoutingMode>,
     pub tax_drag: Option<TaxDragConfig>,
     pub margin: MarginPolicy,
 }
@@ -256,6 +291,8 @@ pub struct MarketContext<'a> {
     pub sim_start_index: usize,
     pub dates: &'a [NaiveDate],
     pub prices: &'a PriceTable,
+    /// Optional CPI multiplier (`cpi(date) / cpi(sim_start_date)`) aligned with `dates`.
+    pub cpi_scale: Option<&'a [f64]>,
 }
 
 impl MarketContext<'_> {
@@ -263,6 +300,15 @@ impl MarketContext<'_> {
     #[must_use]
     pub fn sim_day_offset(&self) -> usize {
         self.day_index.saturating_sub(self.sim_start_index)
+    }
+
+    /// Returns the CPI scaling factor on `day_index`, defaulting to `1.0` when unavailable.
+    #[must_use]
+    pub fn cpi_multiplier_at(&self, day_index: usize) -> f64 {
+        self.cpi_scale
+            .and_then(|series| series.get(day_index).copied())
+            .filter(|v| v.is_finite() && *v > 0.0)
+            .unwrap_or(1.0)
     }
 
     /// Returns the total-return closing price of a leaf (`O(1)` when `id` is `Some`).
@@ -344,6 +390,8 @@ pub enum StrategyPhase {
 pub enum StrategyKind {
     TrendFollowing,
     Dca,
+    OneTimeCashflow,
+    CashflowRouting,
     DriftBandRebalance,
     TimeBasedRebalance,
     RiskParity,
@@ -373,6 +421,27 @@ pub enum Strategy {
         direction: CashFlowDirection,
         amount: f64,
         frequency: DcaFrequency,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "ts-export", ts(optional = nullable))]
+        end_date: Option<String>,
+        #[serde(default, skip_serializing_if = "is_zero_f64")]
+        #[cfg_attr(feature = "ts-export", ts(as = "Option<f64>", optional))]
+        annual_growth_pct: f64,
+        #[serde(default, skip_serializing_if = "is_false")]
+        #[cfg_attr(feature = "ts-export", ts(as = "Option<bool>", optional))]
+        inflation_indexed: bool,
+    },
+    OneTimeCashflow {
+        name: String,
+        direction: CashFlowDirection,
+        amount: f64,
+        date: String,
+    },
+    CashflowRouting {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        mode: CashflowRoutingMode,
     },
     DriftBandRebalance {
         name: String,
@@ -437,6 +506,15 @@ pub enum ActiveStrategy {
         direction: CashFlowDirection,
         amount: f64,
         frequency: DcaFrequency,
+        end_date: Option<NaiveDate>,
+        annual_growth_pct: f64,
+        inflation_indexed: bool,
+    },
+    OneTimeCashflow {
+        name: String,
+        direction: CashFlowDirection,
+        amount: f64,
+        date: NaiveDate,
     },
     DriftBandRebalance {
         name: String,
@@ -475,7 +553,7 @@ impl ActiveStrategy {
     #[must_use]
     pub const fn phase(&self) -> StrategyPhase {
         match self {
-            Self::Dca { .. } => StrategyPhase::CashFlow,
+            Self::Dca { .. } | Self::OneTimeCashflow { .. } => StrategyPhase::CashFlow,
             Self::RiskParity { .. } => StrategyPhase::BaseAllocation,
             Self::TrendFollowing { .. } => StrategyPhase::SignalOverlay,
             Self::VolatilityTargeting { .. }
@@ -520,8 +598,27 @@ impl ActiveStrategy {
                 direction,
                 amount,
                 frequency,
+                end_date,
+                annual_growth_pct,
+                inflation_indexed,
                 ..
-            } => rebalance::apply_dca(account, plan, ctx, *direction, *amount, *frequency),
+            } => rebalance::apply_dca(
+                account,
+                plan,
+                ctx,
+                *direction,
+                *amount,
+                *frequency,
+                *end_date,
+                *annual_growth_pct,
+                *inflation_indexed,
+            ),
+            Self::OneTimeCashflow {
+                direction,
+                amount,
+                date,
+                ..
+            } => rebalance::apply_one_time_cashflow(account, plan, ctx, *direction, *amount, *date),
             Self::DriftBandRebalance { threshold_pct, .. } => {
                 rebalance::apply_drift_band_rebalance(account, plan, ctx, *threshold_pct)
             }
@@ -603,6 +700,9 @@ pub fn partition_strategies(
             Strategy::DividendReinvestment { policy, .. } => {
                 policies.dividend = Some(*policy);
             }
+            Strategy::CashflowRouting { mode, .. } => {
+                policies.cashflow_routing = Some(mode.clone());
+            }
             Strategy::TaxDrag {
                 name,
                 lot_method,
@@ -674,13 +774,37 @@ pub fn partition_strategies(
                 direction,
                 amount,
                 frequency,
+                end_date,
+                annual_growth_pct,
+                inflation_indexed,
             } => {
+                let parsed_end = end_date
+                    .as_deref()
+                    .and_then(|s| NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").ok());
                 active.push(ActiveStrategy::Dca {
                     name: name.clone(),
                     direction: *direction,
                     amount: *amount,
                     frequency: *frequency,
+                    end_date: parsed_end,
+                    annual_growth_pct: *annual_growth_pct,
+                    inflation_indexed: *inflation_indexed,
                 });
+            }
+            Strategy::OneTimeCashflow {
+                name,
+                direction,
+                amount,
+                date,
+            } => {
+                if let Ok(parsed_date) = NaiveDate::parse_from_str(date.trim(), "%Y-%m-%d") {
+                    active.push(ActiveStrategy::OneTimeCashflow {
+                        name: name.clone(),
+                        direction: *direction,
+                        amount: *amount,
+                        date: parsed_date,
+                    });
+                }
             }
             Strategy::DriftBandRebalance {
                 name,
@@ -753,6 +877,8 @@ impl Strategy {
         match self {
             Self::TrendFollowing { .. } => StrategyKind::TrendFollowing,
             Self::Dca { .. } => StrategyKind::Dca,
+            Self::OneTimeCashflow { .. } => StrategyKind::OneTimeCashflow,
+            Self::CashflowRouting { .. } => StrategyKind::CashflowRouting,
             Self::DriftBandRebalance { .. } => StrategyKind::DriftBandRebalance,
             Self::TimeBasedRebalance { .. } => StrategyKind::TimeBasedRebalance,
             Self::RiskParity { .. } => StrategyKind::RiskParity,
@@ -769,6 +895,8 @@ impl Strategy {
         match self {
             Self::TrendFollowing { name, .. }
             | Self::Dca { name, .. }
+            | Self::OneTimeCashflow { name, .. }
+            | Self::CashflowRouting { name, .. }
             | Self::DriftBandRebalance { name, .. }
             | Self::TimeBasedRebalance { name, .. }
             | Self::RiskParity { name, .. }
@@ -783,9 +911,11 @@ impl Strategy {
     #[must_use]
     pub const fn phase(&self) -> StrategyPhase {
         match self {
-            Self::Dca { .. } | Self::DividendReinvestment { .. } | Self::TaxDrag { .. } => {
-                StrategyPhase::CashFlow
-            }
+            Self::Dca { .. }
+            | Self::OneTimeCashflow { .. }
+            | Self::CashflowRouting { .. }
+            | Self::DividendReinvestment { .. }
+            | Self::TaxDrag { .. } => StrategyPhase::CashFlow,
             Self::RiskParity { .. } => StrategyPhase::BaseAllocation,
             Self::TrendFollowing { .. } => StrategyPhase::SignalOverlay,
             Self::VolatilityTargeting { .. } | Self::Leverage { .. } => StrategyPhase::RiskScaling,
@@ -842,6 +972,9 @@ impl Strategy {
                 direction,
                 amount,
                 frequency,
+                end_date,
+                annual_growth_pct,
+                inflation_indexed,
             } => {
                 let clean_name = sanitize_strategy_name(name, "DCA");
                 if !amount.is_finite() || *amount <= 0.0 || *amount > MAX_DCA_AMOUNT {
@@ -849,11 +982,93 @@ impl Strategy {
                         "Strategy '{clean_name}': DCA amount must be greater than $0 and at most $1B."
                     )));
                 }
+                let normalized_end = match end_date.as_deref().map(str::trim) {
+                    Some(raw) if !raw.is_empty() => {
+                        let parsed = NaiveDate::parse_from_str(raw, "%Y-%m-%d").map_err(|_| {
+                            BacktestError::InvalidDate {
+                                field: "end_date",
+                                value: raw.to_string(),
+                            }
+                        })?;
+                        Some(parsed.format("%Y-%m-%d").to_string())
+                    }
+                    _ => None,
+                };
+                if !annual_growth_pct.is_finite()
+                    || !(MIN_DCA_ANNUAL_GROWTH_PCT..=MAX_DCA_ANNUAL_GROWTH_PCT)
+                        .contains(annual_growth_pct)
+                {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{clean_name}': annual growth must be between {MIN_DCA_ANNUAL_GROWTH_PCT}% and {MAX_DCA_ANNUAL_GROWTH_PCT}%."
+                    )));
+                }
                 Ok(Self::Dca {
                     name: clean_name,
                     direction: *direction,
                     amount: *amount,
                     frequency: *frequency,
+                    end_date: normalized_end,
+                    annual_growth_pct: *annual_growth_pct,
+                    inflation_indexed: *inflation_indexed,
+                })
+            }
+            Self::OneTimeCashflow {
+                name,
+                direction,
+                amount,
+                date,
+            } => {
+                let clean_name = sanitize_strategy_name(name, "One-Time Cashflow");
+                if !amount.is_finite() || *amount <= 0.0 || *amount > MAX_DCA_AMOUNT {
+                    return Err(BacktestError::Validation(format!(
+                        "Strategy '{clean_name}': cashflow amount must be greater than $0 and at most $1B."
+                    )));
+                }
+                let trimmed = date.trim();
+                let parsed = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").map_err(|_| {
+                    BacktestError::InvalidDate {
+                        field: "date",
+                        value: trimmed.to_string(),
+                    }
+                })?;
+                Ok(Self::OneTimeCashflow {
+                    name: clean_name,
+                    direction: *direction,
+                    amount: *amount,
+                    date: parsed.format("%Y-%m-%d").to_string(),
+                })
+            }
+            Self::CashflowRouting { name, mode } => {
+                let valid_mode = match mode {
+                    CashflowRoutingMode::TowardTarget => CashflowRoutingMode::TowardTarget,
+                    CashflowRoutingMode::CurrentWeights => CashflowRoutingMode::CurrentWeights,
+                    CashflowRoutingMode::PriorityTopDown => CashflowRoutingMode::PriorityTopDown,
+                    CashflowRoutingMode::PriorityBottomUp => CashflowRoutingMode::PriorityBottomUp,
+                    CashflowRoutingMode::Asset { ticker } => {
+                        let clean_ticker = normalize_ticker(ticker.trim())?;
+                        CashflowRoutingMode::Asset {
+                            ticker: clean_ticker,
+                        }
+                    }
+                };
+                let fallback = match &valid_mode {
+                    CashflowRoutingMode::TowardTarget => "Cashflow Routing (Toward Target)",
+                    CashflowRoutingMode::CurrentWeights => "Cashflow Routing (Current Weights)",
+                    CashflowRoutingMode::Asset { ticker } => {
+                        return Ok(Self::CashflowRouting {
+                            name: sanitize_strategy_name(
+                                name,
+                                &format!("Cashflow Routing ({ticker})"),
+                            ),
+                            mode: valid_mode,
+                        });
+                    }
+                    CashflowRoutingMode::PriorityTopDown => "Cashflow Routing (Top-Down)",
+                    CashflowRoutingMode::PriorityBottomUp => "Cashflow Routing (Bottom-Up)",
+                };
+                Ok(Self::CashflowRouting {
+                    name: sanitize_strategy_name(name, fallback),
+                    mode: valid_mode,
                 })
             }
             Self::DriftBandRebalance {
@@ -1075,6 +1290,8 @@ impl Strategy {
         match self {
             Self::TrendFollowing { cash_ticker, .. } => cash_ticker.as_deref(),
             Self::Dca { .. }
+            | Self::OneTimeCashflow { .. }
+            | Self::CashflowRouting { .. }
             | Self::DriftBandRebalance { .. }
             | Self::TimeBasedRebalance { .. }
             | Self::RiskParity { .. }
