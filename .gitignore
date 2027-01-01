@@ -5,6 +5,7 @@ node_modules/
 frontend/node_modules/
 frontend/dist/
 frontend/coverage/
+frontend/public/backtester_wasm.wasm
 *.tsbuildinfo
 .wrangler/
 .wrangler.resolved.json

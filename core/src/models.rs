@@ -3,7 +3,7 @@
 
 use crate::backtest::RISK_FREE_RATE_TICKER;
 use crate::benchmarks::all_benchmark_tickers;
-use crate::market_data::PriceFeedRule;
+use crate::market_data::{MarketData, PriceFeedRule};
 use crate::portfolio::{Portfolio, RebalanceTrigger, Trade};
 use crate::strategy::StrategyKind;
 use crate::tax::{DailyRealizedGains, TaxDragSummary, TaxLotRealization};
@@ -71,36 +71,118 @@ pub struct BacktestRequest {
     pub price_feeds: BTreeMap<String, PriceFeedRule>,
 }
 
+fn collect_required_tickers(
+    validated_portfolio: &Portfolio,
+    include_benchmarks: bool,
+    include_rf: bool,
+) -> Vec<String> {
+    let mut tickers = Vec::new();
+    let mut seen = HashSet::new();
+
+    for ticker in validated_portfolio.leaf_tickers() {
+        if seen.insert(ticker.clone()) {
+            tickers.push(ticker);
+        }
+    }
+    for ticker in validated_portfolio.signal_tickers() {
+        if seen.insert(ticker.clone()) {
+            tickers.push(ticker);
+        }
+    }
+    if include_benchmarks {
+        for bench in all_benchmark_tickers() {
+            if seen.insert(bench.to_string()) {
+                tickers.push(bench.to_string());
+            }
+        }
+    }
+    if include_rf && seen.insert(RISK_FREE_RATE_TICKER.to_string()) {
+        tickers.push(RISK_FREE_RATE_TICKER.to_string());
+    }
+    tickers
+}
+
 impl BacktestRequest {
     /// Collects the deduplicated market tickers required to execute this request against
     /// `validated_portfolio` (leaf tickers, optional built-in benchmarks, and `^IRX` when using
     /// historical risk-free rates).
     #[must_use]
     pub fn required_tickers(&self, validated_portfolio: &Portfolio) -> Vec<String> {
-        let mut tickers = Vec::new();
-        let mut seen = HashSet::new();
+        collect_required_tickers(
+            validated_portfolio,
+            self.include_benchmarks,
+            self.risk_free_rate.is_historical(),
+        )
+    }
+}
 
-        for ticker in validated_portfolio.leaf_tickers() {
-            if seen.insert(ticker.clone()) {
-                tickers.push(ticker);
-            }
+/// Request payload for `POST /api/price-snapshot`, resolving market data once for local
+/// browser WASM execution (`wasm-core`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct PriceSnapshotRequest {
+    pub portfolio: Portfolio,
+    #[serde(default)]
+    pub risk_free_rate: RiskFreeRate,
+    #[serde(default)]
+    pub include_benchmarks: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub price_feeds: BTreeMap<String, PriceFeedRule>,
+}
+
+impl PriceSnapshotRequest {
+    /// Collects the deduplicated market tickers required to snapshot this request against
+    /// `validated_portfolio`.
+    #[must_use]
+    pub fn required_tickers(&self, validated_portfolio: &Portfolio) -> Vec<String> {
+        collect_required_tickers(
+            validated_portfolio,
+            self.include_benchmarks,
+            self.risk_free_rate.is_historical(),
+        )
+    }
+}
+
+/// Resolved historical daily bars, coverage metadata, and optional CPI points returned by
+/// `POST /api/price-snapshot` and consumed directly by `wasm-core`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PriceSnapshotResponse {
+    pub bars_by_ticker: BTreeMap<String, Vec<DailyBar>>,
+    pub coverage_by_ticker: BTreeMap<String, TickerCoverage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpi_points: Option<Vec<(String, f64)>>,
+}
+
+impl PriceSnapshotResponse {
+    /// Builds a deterministic snapshot response from loaded [`MarketData`] and optional CPI points.
+    #[must_use]
+    pub fn from_market_data(
+        market_data: &MarketData,
+        cpi_points: Option<Vec<(String, f64)>>,
+    ) -> Self {
+        let bars_by_ticker = market_data
+            .bars_by_ticker
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        let coverage_by_ticker = market_data
+            .coverage_by_ticker
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        Self {
+            bars_by_ticker,
+            coverage_by_ticker,
+            cpi_points,
         }
-        for ticker in validated_portfolio.signal_tickers() {
-            if seen.insert(ticker.clone()) {
-                tickers.push(ticker);
-            }
+    }
+
+    /// Converts this snapshot back into [`MarketData`] for pure `core/` simulation calls.
+    #[must_use]
+    pub fn into_market_data(self) -> MarketData {
+        MarketData {
+            bars_by_ticker: self.bars_by_ticker.into_iter().collect(),
+            coverage_by_ticker: self.coverage_by_ticker.into_iter().collect(),
         }
-        if self.include_benchmarks {
-            for bench in all_benchmark_tickers() {
-                if seen.insert(bench.to_string()) {
-                    tickers.push(bench.to_string());
-                }
-            }
-        }
-        if self.risk_free_rate.is_historical() && seen.insert(RISK_FREE_RATE_TICKER.to_string()) {
-            tickers.push(RISK_FREE_RATE_TICKER.to_string());
-        }
-        tickers
     }
 }
 
@@ -170,7 +252,7 @@ pub struct RebalanceEvent {
     pub realized_gains: Option<TaxLotRealization>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts-export", derive(ts_rs::TS))]
 pub struct TickerCoverage {
     pub ticker: String,

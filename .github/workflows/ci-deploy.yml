@@ -54,13 +54,13 @@ jobs:
           echo "Changed files:"
           echo "$CHANGED"
 
-          if echo "$CHANGED" | grep -Eq '^(core/|web-support/|worker/|cli/|scripts/|Cargo\.toml$|Cargo\.lock$|package\.json$|package-lock\.json$|wrangler\.jsonc$|\.cargo/config\.toml$|\.github/workflows/ci-deploy\.yml$)'; then
+          if echo "$CHANGED" | grep -Eq '^(core/|web-support/|worker/|cli/|wasm-core/|scripts/|Cargo\.toml$|Cargo\.lock$|package\.json$|package-lock\.json$|wrangler\.jsonc$|\.cargo/config\.toml$|\.github/workflows/ci-deploy\.yml$)'; then
             echo "rust=true" >> "$GITHUB_OUTPUT"
           else
             echo "rust=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if echo "$CHANGED" | grep -Eq '^(frontend/|\.github/workflows/ci-deploy\.yml$)'; then
+          if echo "$CHANGED" | grep -Eq '^(frontend/|wasm-core/|core/|scripts/build-wasm\.mjs$|\.github/workflows/ci-deploy\.yml$)'; then
             echo "frontend=true" >> "$GITHUB_OUTPUT"
           else
             echo "frontend=false" >> "$GITHUB_OUTPUT"
@@ -100,6 +100,9 @@ jobs:
       - name: Check Worker WASM target
         run: cargo check --locked -p portfolio-backtester-worker --target wasm32-unknown-unknown
 
+      - name: Check browser wasm-core target
+        run: cargo check --locked -p backtester-wasm-core --target wasm32-unknown-unknown
+
       - name: Run full Rust test suite
         run: cargo test --locked
 
@@ -133,6 +136,17 @@ jobs:
             npm install -g "npm@$MIN_NPM_VERSION"
           fi
           npm --version
+
+      - name: Install Rust toolchain (WASM target)
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: Build browser wasm-core binary
+        run: node scripts/build-wasm.mjs
 
       - name: Install frontend dependencies
         run: npm --prefix frontend ci

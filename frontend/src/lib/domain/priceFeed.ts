@@ -417,9 +417,34 @@ function collectLeafTickersInto(portfolio: Portfolio, out: Set<string>): void {
   }
 }
 
-function collectLeafTickers(portfolio: Portfolio): string[] {
+export function collectLeafTickers(portfolio: Portfolio): string[] {
   const seen = new Set<string>();
   collectLeafTickersInto(portfolio, seen);
+  return [...seen];
+}
+
+export function collectPortfolioMarketTickers(portfolio: Portfolio): string[] {
+  const seen = new Set<string>();
+  const walk = (node: Portfolio): void => {
+    collectLeafTickersInto(node, seen);
+    if (node.strategies) {
+      for (const strategy of node.strategies) {
+        if (strategy.kind === 'tactical_rule') {
+          for (const cond of strategy.conditions) {
+            if (cond.ticker && cond.ticker.trim().length > 0) {
+              seen.add(normalizeTickerSymbol(cond.ticker));
+            }
+          }
+        }
+      }
+    }
+    for (const slice of node.slices) {
+      if (slice.kind !== 'ticker') {
+        walk(slice.portfolio);
+      }
+    }
+  };
+  walk(portfolio);
   return [...seen];
 }
 
