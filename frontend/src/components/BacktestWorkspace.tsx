@@ -13,6 +13,7 @@ import {
 } from '../lib/view/inflation';
 import { AppLink } from './AppLink';
 import { AnnualReturnsChart } from './AnnualReturnsChart';
+import { AssetAttributionCard } from './AssetAttributionCard';
 import { BacktestWindowStrip } from './BacktestWindowStrip';
 import { CorrelationMatrixCard } from './CorrelationMatrixCard';
 import { DrawdownChart } from './DrawdownChart';
@@ -466,6 +467,13 @@ export function BacktestWorkspace() {
                       className="mt-3"
                       data={effectiveChartView ?? effectiveView ?? commonView}
                       hidden={hiddenSeries}
+                      benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
+                    />
+                    <AssetAttributionCard
+                      className="mt-3"
+                      data={effectiveView ?? commonView}
+                      allocations={selectedRebalancePortfolio?.allocations ?? []}
+                      priceFeedOverrides={priceFeedOverrides}
                       benchmarkTicker={effectiveRefBenchmark?.ticker ?? null}
                     />
                     <BacktestWindowStrip
