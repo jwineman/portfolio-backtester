@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { computeCalendarYearReturns } from './quantMetrics';
+import {
+  computeCalendarYearReturns,
+  computeDrawdownStats,
+  computeMetricsFromValues,
+  computeSeriesBetas,
+} from './quantMetrics';
 
 describe('computeCalendarYearReturns', () => {
   it('returns empty array when series has fewer than 2 points or no tickers', () => {
@@ -117,5 +122,45 @@ describe('computeCalendarYearReturns', () => {
     expect(rows[0].returns.B).toBeCloseTo(0.1, 10);
     expect(rows[1].returns.A).toBeNull();
     expect(rows[1].returns.B).toBeCloseTo(0.1, 10);
+  });
+});
+
+describe('expanded summary metrics', () => {
+  it('computes Sortino, Calmar, Avg DD, Longest DD, Ulcer Index, and UPI matching Rust', () => {
+    const dates = ['2024-01-01', '2024-01-11', '2024-01-21', '2024-02-01', '2024-02-11'];
+    const values = [100, 90, 80, 100, 120];
+    const res = computeMetricsFromValues(dates, values, 0);
+    expect(res).not.toBeNull();
+    const m = res!.metrics;
+    const expectedUlcer = Math.sqrt((0.01 + 0.04) / 5);
+
+    expect(m.avg_drawdown).toBeCloseTo(-0.06, 12);
+    expect(m.longest_drawdown_days).toBe(31);
+    expect(m.ulcer_index).toBeCloseTo(expectedUlcer, 12);
+    expect(m.calmar_ratio).toBeCloseTo(m.cagr / 0.2, 12);
+    expect(m.ulcer_performance_index).toBeCloseTo(m.cagr / expectedUlcer, 12);
+    expect(m.sortino_ratio).toBeGreaterThan(0);
+
+    // Unrecovered drawdown counts through end_date
+    const unrec = computeDrawdownStats(['2024-01-01', '2024-01-15', '2024-02-01'], [0, -0.05, -0.1]);
+    expect(unrec.longestDrawdownDays).toBe(31);
+  });
+
+  it('computes daily-return Beta relative to the active benchmark', () => {
+    const b = [100, 102, 99, 101];
+    const dbl = [100];
+    const inv = [100];
+    for (let i = 1; i < b.length; i++) {
+      const r = b[i] / b[i - 1] - 1;
+      dbl.push(dbl[i - 1] * (1 + 2 * r));
+      inv.push(inv[i - 1] * (1 - r));
+    }
+    const series = b.map((bv, i) => ({
+      benchmarks: { B: bv, DOUBLE: dbl[i], INV: inv[i] },
+    }));
+    const betas = computeSeriesBetas(series, ['B', 'DOUBLE', 'INV'], 'B');
+    expect(betas.get('B')).toBe(1.0);
+    expect(betas.get('DOUBLE')).toBeCloseTo(2.0, 12);
+    expect(betas.get('INV')).toBeCloseTo(-1.0, 12);
   });
 });

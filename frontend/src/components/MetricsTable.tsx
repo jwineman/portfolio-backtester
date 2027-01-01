@@ -1,5 +1,6 @@
 import { ArrowUpDown } from 'lucide-react';
 import { useMemo, useState } from 'react';
+import { computeSeriesBetas } from '../lib/view/quantMetrics';
 import type { CommonBacktestView, PerformanceMetrics } from '../types';
 import { formatCurrency, formatPct, formatRatio, resolveEntryColors } from '../utils';
 
@@ -8,6 +9,7 @@ interface MetricsTableProps {
   hidden: Record<string, boolean>;
   selectedKey: string;
   onSelect: (key: string) => void;
+  benchmarkTicker?: string | null;
   isMoneyWeighted?: boolean;
   className?: string;
 }
@@ -22,28 +24,63 @@ interface RowItem {
   windowLabel?: string;
   expense_ratio_pct: number | null;
   metrics: PerformanceMetrics;
+  beta: number | null;
+  mwrr: number | null;
 }
 
 type SortKey =
   | 'cagr'
+  | 'mwrr'
   | 'dividend_yield'
   | 'annualized_volatility'
   | 'max_drawdown'
+  | 'avg_drawdown'
+  | 'longest_drawdown_days'
+  | 'ulcer_index'
+  | 'ulcer_performance_index'
   | 'sharpe_ratio'
+  | 'sortino_ratio'
+  | 'calmar_ratio'
+  | 'beta'
   | 'total_return'
   | 'final_value'
   | 'expense_ratio_pct';
+
+function formatDurationDays(days: number): string {
+  if (!Number.isFinite(days) || days <= 0) return '0d';
+  if (days >= 365) return `${(days / 365.25).toFixed(1)}y`;
+  return `${Math.round(days)}d`;
+}
 
 export function MetricsTable({
   data,
   hidden,
   selectedKey,
   onSelect,
+  benchmarkTicker = null,
   isMoneyWeighted = false,
   className = 'overflow-hidden rounded-2xl border border-slate-800/90 bg-slate-900/75 shadow-xl shadow-black/30',
 }: MetricsTableProps) {
   const [sortKey, setSortKey] = useState<SortKey>('sharpe_ratio');
   const [sortAsc, setSortAsc] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+
+  const effectiveBenchmarkTicker = useMemo(() => {
+    if (benchmarkTicker && data.entries.some((e) => e.ticker === benchmarkTicker)) {
+      return benchmarkTicker;
+    }
+    return data.entries.find((e) => e.kind === 'benchmark')?.ticker ?? null;
+  }, [benchmarkTicker, data.entries]);
+
+  const betaMap = useMemo(
+    () =>
+      computeSeriesBetas(
+        data.series,
+        data.entries.map((e) => e.ticker),
+        effectiveBenchmarkTicker
+      ),
+    [data.series, data.entries, effectiveBenchmarkTicker]
+  );
 
   const baseRows: RowItem[] = useMemo(() => {
     const entryColors = resolveEntryColors(data.entries);
@@ -58,27 +95,40 @@ export function MetricsTable({
         windowLabel: !entry.same_window ? `${entry.start_date} → ${entry.end_date}` : undefined,
         expense_ratio_pct: entry.expense_ratio_pct,
         metrics: entry.metrics,
+        beta: betaMap.get(entry.ticker) ?? null,
+        mwrr:
+          entry.kind === 'backtest' && typeof entry.mwrr === 'number' && Number.isFinite(entry.mwrr)
+            ? entry.mwrr
+            : null,
       }))
       .filter((r) => !hidden[r.key]);
-  }, [data, hidden]);
+  }, [data, hidden, betaMap]);
+
+  const hasMwrr = useMemo(() => baseRows.some((r) => r.mwrr !== null), [baseRows]);
+  const hasBeta = useMemo(
+    () => effectiveBenchmarkTicker !== null && baseRows.some((r) => r.beta !== null),
+    [effectiveBenchmarkTicker, baseRows]
+  );
 
   const rows = useMemo(() => {
+    const sortNullable = (a: number | null, b: number | null) => {
+      if (a == null && b == null) return 0;
+      if (a == null) return 1;
+      if (b == null) return -1;
+      return sortAsc ? a - b : b - a;
+    };
     return [...baseRows].sort((a, b) => {
       if (sortKey === 'expense_ratio_pct') {
-        const av = a.expense_ratio_pct;
-        const bv = b.expense_ratio_pct;
-        if (av == null && bv == null) return 0;
-        if (av == null) return 1;
-        if (bv == null) return -1;
-        return sortAsc ? av - bv : bv - av;
+        return sortNullable(a.expense_ratio_pct, b.expense_ratio_pct);
       }
-      if (sortKey === 'dividend_yield') {
-        const av = a.metrics.dividend_yield ?? 0;
-        const bv = b.metrics.dividend_yield ?? 0;
-        return sortAsc ? av - bv : bv - av;
+      if (sortKey === 'beta') {
+        return sortNullable(a.beta, b.beta);
       }
-      const av = a.metrics[sortKey];
-      const bv = b.metrics[sortKey];
+      if (sortKey === 'mwrr') {
+        return sortNullable(a.mwrr, b.mwrr);
+      }
+      const av = a.metrics[sortKey] ?? 0;
+      const bv = b.metrics[sortKey] ?? 0;
       return sortAsc ? av - bv : bv - av;
     });
   }, [baseRows, sortKey, sortAsc]);
@@ -88,25 +138,57 @@ export function MetricsTable({
     if (baseRows.length === 0) {
       return {
         maxCagr: NaN,
+        maxMwrr: NaN,
         maxDividend: NaN,
         minVol: NaN,
         bestDd: NaN,
+        bestAvgDd: NaN,
+        minLongestDd: NaN,
+        minUlcer: NaN,
+        maxUpi: NaN,
         maxSharpe: NaN,
+        maxSortino: NaN,
+        maxCalmar: NaN,
         maxTotal: NaN,
         minEr: NaN,
       };
     }
     const maxCagr = Math.max(...baseRows.map((r) => r.metrics.cagr));
+    const validMwrrs = baseRows
+      .map((r) => r.mwrr)
+      .filter((v): v is number => v !== null && Number.isFinite(v));
+    const maxMwrr = validMwrrs.length > 0 ? Math.max(...validMwrrs) : NaN;
     const maxDividend = Math.max(...baseRows.map((r) => r.metrics.dividend_yield ?? 0));
     const minVol = Math.min(...baseRows.map((r) => r.metrics.annualized_volatility));
     const bestDd = Math.max(...baseRows.map((r) => r.metrics.max_drawdown)); // closest to 0
+    const bestAvgDd = Math.max(...baseRows.map((r) => r.metrics.avg_drawdown ?? 0));
+    const minLongestDd = Math.min(...baseRows.map((r) => r.metrics.longest_drawdown_days ?? 0));
+    const minUlcer = Math.min(...baseRows.map((r) => r.metrics.ulcer_index ?? 0));
+    const maxUpi = Math.max(...baseRows.map((r) => r.metrics.ulcer_performance_index ?? 0));
     const maxSharpe = Math.max(...baseRows.map((r) => r.metrics.sharpe_ratio));
+    const maxSortino = Math.max(...baseRows.map((r) => r.metrics.sortino_ratio ?? 0));
+    const maxCalmar = Math.max(...baseRows.map((r) => r.metrics.calmar_ratio ?? 0));
     const maxTotal = Math.max(...baseRows.map((r) => r.metrics.total_return));
     const validErs = baseRows
       .map((r) => r.expense_ratio_pct)
       .filter((v): v is number => v !== null && Number.isFinite(v));
     const minEr = validErs.length > 0 ? Math.min(...validErs) : NaN;
-    return { maxCagr, maxDividend, minVol, bestDd, maxSharpe, maxTotal, minEr };
+    return {
+      maxCagr,
+      maxMwrr,
+      maxDividend,
+      minVol,
+      bestDd,
+      bestAvgDd,
+      minLongestDd,
+      minUlcer,
+      maxUpi,
+      maxSharpe,
+      maxSortino,
+      maxCalmar,
+      maxTotal,
+      minEr,
+    };
   }, [baseRows]);
 
   const handleSort = (key: SortKey) => {
@@ -114,13 +196,18 @@ export function MetricsTable({
       setSortAsc((prev) => !prev);
     } else {
       setSortKey(key);
-      // Lower volatility & lower expense ratio are better by default
-      setSortAsc(key === 'annualized_volatility' || key === 'expense_ratio_pct');
+      // Lower volatility, expense ratio, ulcer index, and longest drawdown are better by default
+      setSortAsc(
+        key === 'annualized_volatility' ||
+          key === 'expense_ratio_pct' ||
+          key === 'ulcer_index' ||
+          key === 'longest_drawdown_days'
+      );
     }
   };
 
   const renderHeader = (label: string, key: SortKey) => (
-    <th className="px-4 py-3 text-right text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+    <th className="px-4 py-3 text-right text-[11px] font-semibold tracking-wider text-slate-400 uppercase whitespace-nowrap">
       <button
         type="button"
         onClick={() => handleSort(key)}
@@ -147,6 +234,33 @@ export function MetricsTable({
             {isMoneyWeighted ? ' · Money-Weighted (XIRR & dollar drawdown for DCA portfolios)' : ''}
           </p>
         </div>
+
+        <div
+          role="group"
+          aria-label="Metrics columns"
+          className="inline-flex rounded-lg border border-slate-700/80 bg-slate-950/80 p-0.5 text-[11px] font-semibold"
+        >
+          <button
+            type="button"
+            aria-pressed={!showAll}
+            onClick={() => setShowAll(false)}
+            className={`rounded-md px-2.5 py-1 transition ${
+              !showAll ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            Compact
+          </button>
+          <button
+            type="button"
+            aria-pressed={showAll}
+            onClick={() => setShowAll(true)}
+            className={`rounded-md px-2.5 py-1 transition ${
+              showAll ? 'bg-slate-800 text-slate-100' : 'text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            All metrics
+          </button>
+        </div>
       </div>
 
       <div className="overflow-x-auto">
@@ -158,18 +272,26 @@ export function MetricsTable({
         ) : (
         <table
           aria-label="Performance vs. Benchmarks"
-          className="w-full min-w-[940px] border-collapse text-left"
+          className={`w-full border-collapse text-left ${showAll ? 'min-w-[1380px]' : 'min-w-[1060px]'}`}
         >
           <thead>
             <tr className="border-b border-slate-800/80 bg-slate-950/60">
-              <th className="px-5 py-3 text-[11px] font-semibold tracking-wider text-slate-400 uppercase">
+              <th className="px-5 py-3 text-[11px] font-semibold tracking-wider text-slate-400 uppercase whitespace-nowrap">
                 Portfolio / Benchmark
               </th>
               {renderHeader(isMoneyWeighted ? 'CAGR / XIRR' : 'CAGR', 'cagr')}
+              {showAll && hasMwrr && renderHeader('MWRR', 'mwrr')}
               {renderHeader('Dividend Yield', 'dividend_yield')}
               {renderHeader('Ann. Volatility', 'annualized_volatility')}
               {renderHeader('Max Drawdown', 'max_drawdown')}
+              {showAll && renderHeader('Avg DD', 'avg_drawdown')}
+              {showAll && renderHeader('Longest DD', 'longest_drawdown_days')}
+              {showAll && renderHeader('Ulcer Index', 'ulcer_index')}
               {renderHeader('Sharpe', 'sharpe_ratio')}
+              {renderHeader('Sortino', 'sortino_ratio')}
+              {renderHeader('Calmar', 'calmar_ratio')}
+              {showAll && renderHeader('UPI', 'ulcer_performance_index')}
+              {hasBeta && renderHeader('Beta', 'beta')}
               {renderHeader('Total Return', 'total_return')}
               {renderHeader('Final Value', 'final_value')}
               {renderHeader('Expense Ratio', 'expense_ratio_pct')}
@@ -179,12 +301,29 @@ export function MetricsTable({
             {rows.map((row) => {
               const m = row.metrics;
               const dividendYield = m.dividend_yield ?? 0;
+              const avgDd = m.avg_drawdown ?? 0;
+              const longestDd = m.longest_drawdown_days ?? 0;
+              const ulcerIndex = m.ulcer_index ?? 0;
+              const upi = m.ulcer_performance_index ?? 0;
+              const sortino = m.sortino_ratio ?? 0;
+              const calmar = m.calmar_ratio ?? 0;
+
               const isBestCagr = Math.abs(m.cagr - best.maxCagr) < 1e-9;
+              const isBestMwrr =
+                row.mwrr !== null &&
+                !Number.isNaN(best.maxMwrr) &&
+                Math.abs(row.mwrr - best.maxMwrr) < 1e-9;
               const isBestDividend =
                 best.maxDividend > 0 && Math.abs(dividendYield - best.maxDividend) < 1e-9;
               const isBestVol = Math.abs(m.annualized_volatility - best.minVol) < 1e-9;
               const isBestDd = Math.abs(m.max_drawdown - best.bestDd) < 1e-9;
+              const isBestAvgDd = Math.abs(avgDd - best.bestAvgDd) < 1e-9;
+              const isBestLongestDd = longestDd === best.minLongestDd;
+              const isBestUlcer = Math.abs(ulcerIndex - best.minUlcer) < 1e-9;
+              const isBestUpi = Math.abs(upi - best.maxUpi) < 1e-9;
               const isBestSharpe = Math.abs(m.sharpe_ratio - best.maxSharpe) < 1e-9;
+              const isBestSortino = Math.abs(sortino - best.maxSortino) < 1e-9;
+              const isBestCalmar = Math.abs(calmar - best.maxCalmar) < 1e-9;
               const isBestTotal = Math.abs(m.total_return - best.maxTotal) < 1e-9;
               const isBestEr =
                 row.expense_ratio_pct !== null &&
@@ -251,6 +390,26 @@ export function MetricsTable({
                     </span>
                   </td>
 
+                  {showAll && hasMwrr && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      {row.mwrr !== null ? (
+                        <span
+                          className={
+                            isBestMwrr
+                              ? 'font-semibold text-emerald-400'
+                              : row.mwrr >= 0
+                                ? 'text-slate-200'
+                                : 'text-rose-400'
+                          }
+                        >
+                          {formatPct(row.mwrr, 2, true)}
+                        </span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  )}
+
                   <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
                     <span
                       className={
@@ -290,6 +449,51 @@ export function MetricsTable({
                     </div>
                   </td>
 
+                  {showAll && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      <span
+                        className={
+                          isBestAvgDd
+                            ? 'font-semibold text-emerald-400'
+                            : 'text-rose-300'
+                        }
+                      >
+                        {formatPct(avgDd, 2)}
+                      </span>
+                    </td>
+                  )}
+
+                  {showAll && (
+                    <td
+                      className="tabular-nums px-4 py-3.5 text-right font-mono text-sm"
+                      title={`${longestDd} calendar days`}
+                    >
+                      <span
+                        className={
+                          isBestLongestDd
+                            ? 'font-semibold text-emerald-400'
+                            : 'text-slate-300'
+                        }
+                      >
+                        {formatDurationDays(longestDd)}
+                      </span>
+                    </td>
+                  )}
+
+                  {showAll && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      <span
+                        className={
+                          isBestUlcer
+                            ? 'font-semibold text-emerald-400'
+                            : 'text-slate-300'
+                        }
+                      >
+                        {formatPct(ulcerIndex, 2)}
+                      </span>
+                    </td>
+                  )}
+
                   <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
                     <span
                       className={`inline-block rounded-md px-2 py-0.5 font-semibold ${
@@ -301,6 +505,54 @@ export function MetricsTable({
                       {formatRatio(m.sharpe_ratio)}
                     </span>
                   </td>
+
+                  <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                    <span
+                      className={
+                        isBestSortino
+                          ? 'font-semibold text-emerald-400'
+                          : 'text-slate-200'
+                      }
+                    >
+                      {formatRatio(sortino)}
+                    </span>
+                  </td>
+
+                  <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                    <span
+                      className={
+                        isBestCalmar
+                          ? 'font-semibold text-emerald-400'
+                          : 'text-slate-200'
+                      }
+                    >
+                      {formatRatio(calmar)}
+                    </span>
+                  </td>
+
+                  {showAll && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      <span
+                        className={
+                          isBestUpi
+                            ? 'font-semibold text-emerald-400'
+                            : 'text-slate-200'
+                        }
+                      >
+                        {formatRatio(upi)}
+                      </span>
+                    </td>
+                  )}
+
+                  {hasBeta && (
+                    <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
+                      {row.beta !== null ? (
+                        <span className="text-slate-300">{formatRatio(row.beta)}</span>
+                      ) : (
+                        <span className="text-slate-500">—</span>
+                      )}
+                    </td>
+                  )}
 
                   <td className="tabular-nums px-4 py-3.5 text-right font-mono text-sm">
                     <span

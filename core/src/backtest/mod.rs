@@ -20,12 +20,14 @@ use crate::models::{
     BenchmarkResult, DailyBar, DcaSummary, PerformanceMetrics, PortfolioResult, RebalanceEvent,
     RiskFreeRate, StrategyTelemetryPoint,
 };
-use crate::portfolio::{Account, DOLLAR_EPSILON, Portfolio, REPORTABLE_DOLLAR_EPSILON, Trade};
+use crate::portfolio::{
+    Account, DOLLAR_EPSILON, Portfolio, REPORTABLE_DOLLAR_EPSILON, Trade, ZERO_DENOMINATOR_EPSILON,
+};
 use crate::price_table::{PriceLookup, PriceTable};
 use crate::strategy::{MarketContext, apply_strategies_recursive};
 use crate::tax;
 use chrono::NaiveDate;
-use metrics::{compute_drawdown_series, compute_xirr_adjusted_sharpe};
+use metrics::{compute_drawdown_series, compute_drawdown_stats, compute_xirr_adjusted_sharpe};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 pub const MAX_PORTFOLIO_ALLOCATIONS: usize = 20;
@@ -793,6 +795,24 @@ pub fn run_portfolio_backtest_with_catalog(
             0.0
         };
         let mw_sharpe = compute_xirr_adjusted_sharpe(&port_metrics, xirr);
+        let (dca_avg_dd, dca_longest_dd_days, dca_ulcer_index) =
+            compute_drawdown_stats(&common_dates, &dca_dds);
+        let dca_calmar = if dca_max_dd.abs() > ZERO_DENOMINATOR_EPSILON {
+            xirr / dca_max_dd.abs()
+        } else {
+            0.0
+        };
+        let step_count = common_dates.len().saturating_sub(1);
+        let avg_rf_decimal = if step_count > 0 {
+            (daily_rf_pcts[..step_count].iter().sum::<f64>() / step_count as f64) / 100.0
+        } else {
+            0.0
+        };
+        let dca_upi = if dca_ulcer_index > ZERO_DENOMINATOR_EPSILON {
+            (xirr - avg_rf_decimal) / dca_ulcer_index
+        } else {
+            0.0
+        };
         let mw_metrics = PerformanceMetrics {
             cagr: xirr,
             annualized_volatility: port_metrics.annualized_volatility,
@@ -801,6 +821,12 @@ pub fn run_portfolio_backtest_with_catalog(
             max_drawdown_peak_date: dca_dd_peak,
             max_drawdown_trough_date: dca_dd_trough,
             sharpe_ratio: mw_sharpe,
+            sortino_ratio: port_metrics.sortino_ratio,
+            calmar_ratio: dca_calmar,
+            avg_drawdown: dca_avg_dd,
+            longest_drawdown_days: dca_longest_dd_days,
+            ulcer_index: dca_ulcer_index,
+            ulcer_performance_index: dca_upi,
             total_return,
             final_value: ending_value,
             best_day: port_metrics.best_day,

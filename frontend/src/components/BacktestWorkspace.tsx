@@ -343,6 +343,7 @@ export function BacktestWorkspace() {
                     hidden={hiddenSeries}
                     selectedKey={selectedStrategy?.key ?? ''}
                     onSelect={actions.handleSelectStrategyKey}
+                    benchmarkTicker={refBenchmark?.ticker ?? null}
                     isMoneyWeighted={dcaChartMode === 'dollar' && Boolean(activeDcaSummary)}
                   />
                 </div>

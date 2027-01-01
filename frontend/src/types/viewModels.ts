@@ -25,6 +25,8 @@ export type SeriesEntry =
       same_window: boolean;
       expense_ratio_pct: number | null;
       metrics: PerformanceMetrics;
+      /** Money-weighted XIRR when external cashflows (DCA/withdrawals) occurred. */
+      mwrr?: number;
       allocations: AllocationInput[];
       rebalance_count: number;
       rebalance_events: RebalanceEvent[];
