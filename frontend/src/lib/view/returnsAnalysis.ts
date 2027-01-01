@@ -8,6 +8,7 @@ import {
  * Pure client-side math for the Returns Analysis card:
  * - Annual Returns Table (calendar-year TWR + ending balance)
  * - Returns Quilt (per-year ranking grid + CAGR / Avg Year / Median Year rankings)
+ * - Monthly Returns Calendar (Year × Jan–Dec + YTD)
  * - Return Distribution (histogram bins + percentile/summary stats across frequencies)
  *
  * Reuses `computeCalendarYearReturns` from `quantMetrics.ts` so every calendar-year figure matches
@@ -54,6 +55,14 @@ export interface ReturnsQuiltResult {
   cagrRanked: QuiltCell[];
   avgYearRanked: QuiltCell[];
   medianYearRanked: QuiltCell[];
+}
+
+export interface MonthlyReturnsYearRow {
+  year: string;
+  /** Monthly decimal returns indexed 0 (Jan) through 11 (Dec), or `null` when missing. */
+  months: Array<number | null>;
+  /** Year-to-date decimal return chained from prior year-end close or opening observation. */
+  ytd: number | null;
 }
 
 export type DistributionFrequency = 'annual' | 'quarterly' | 'monthly' | 'daily';
@@ -242,6 +251,114 @@ export function computeReturnsQuilt(
     avgYearRanked,
     medianYearRanked,
   };
+}
+
+/**
+ * Groups month-end closes for `ticker` into calendar-year rows (`Jan`–`Dec` + `YTD`).
+ * Each month compounds from the prior available month-end close (or the opening observation
+ * of the first year). A single-observation opening year serves solely as the baseline for the
+ * following year rather than emitting an empty row.
+ */
+export function computeMonthlyReturnsCalendar(
+  series: readonly SeriesPoint[],
+  ticker: string
+): MonthlyReturnsYearRow[] {
+  interface MonthEndPoint {
+    year: string;
+    monthIdx: number;
+    firstDate: string;
+    firstValue: number;
+    lastDate: string;
+    lastValue: number;
+  }
+
+  const monthEnds: MonthEndPoint[] = [];
+  for (const pt of series) {
+    const val = pt.benchmarks[ticker];
+    if (typeof val !== 'number' || !Number.isFinite(val) || val <= 0) continue;
+    const year = pt.date.slice(0, 4);
+    const monthNum = Number.parseInt(pt.date.slice(5, 7), 10);
+    if (!Number.isFinite(monthNum) || monthNum < 1 || monthNum > 12) continue;
+    const monthIdx = monthNum - 1;
+
+    const prev = monthEnds[monthEnds.length - 1];
+    if (prev && prev.year === year && prev.monthIdx === monthIdx) {
+      prev.lastDate = pt.date;
+      prev.lastValue = val;
+    } else {
+      monthEnds.push({
+        year,
+        monthIdx,
+        firstDate: pt.date,
+        firstValue: val,
+        lastDate: pt.date,
+        lastValue: val,
+      });
+    }
+  }
+
+  if (monthEnds.length === 0) return [];
+
+  const rows: MonthlyReturnsYearRow[] = [];
+  let prevClose: number | null = null;
+  let idx = 0;
+
+  while (idx < monthEnds.length) {
+    const year = monthEnds[idx].year;
+    const yearStartIdx = idx;
+    while (idx < monthEnds.length && monthEnds[idx].year === year) {
+      idx += 1;
+    }
+    const yearMonths = monthEnds.slice(yearStartIdx, idx);
+
+    const months: Array<number | null> = Array<number | null>(12).fill(null);
+    let yearBaseline: number;
+    let startMonthLoop = 0;
+
+    if (prevClose === null) {
+      const firstMonth = yearMonths[0];
+      yearBaseline = firstMonth.firstValue;
+      prevClose = firstMonth.firstValue;
+
+      if (firstMonth.firstDate !== firstMonth.lastDate) {
+        months[firstMonth.monthIdx] = firstMonth.lastValue / firstMonth.firstValue - 1;
+        prevClose = firstMonth.lastValue;
+      }
+      startMonthLoop = 1;
+    } else {
+      yearBaseline = prevClose;
+    }
+
+    let hasAnyReturn = months.some((m) => m !== null);
+    for (let m = startMonthLoop; m < yearMonths.length; m++) {
+      const me = yearMonths[m];
+      if (prevClose !== null && prevClose > 0) {
+        const ret = me.lastValue / prevClose - 1;
+        if (Number.isFinite(ret)) {
+          months[me.monthIdx] = ret;
+          hasAnyReturn = true;
+        }
+      }
+      prevClose = me.lastValue;
+    }
+
+    // Skip a single-observation opening year; its value carries forward as `prevClose`.
+    if (!hasAnyReturn) continue;
+
+    const yearEndClose = yearMonths[yearMonths.length - 1].lastValue;
+    const ytd =
+      yearBaseline > 0 && Number.isFinite(yearEndClose / yearBaseline - 1)
+        ? yearEndClose / yearBaseline - 1
+        : null;
+
+    rows.push({
+      year,
+      months,
+      ytd,
+    });
+  }
+
+  return rows;
 }
 
 function periodBucketKey(date: string, frequency: 'quarterly' | 'monthly'): string {

@@ -84,7 +84,7 @@ function makeView(): CommonBacktestView {
 }
 
 describe('ReturnsAnalysisCard', () => {
-  it('starts collapsed and toggles between Annual Table, Returns Quilt, and Distribution', async () => {
+  it('starts collapsed and toggles between Annual Table, Returns Quilt, Monthly Grid, and Distribution', async () => {
     const user = userEvent.setup();
     render(
       <ReturnsAnalysisCard
@@ -115,6 +115,33 @@ describe('ReturnsAnalysisCard', () => {
     expect(within(quilt).getByText('Avg Year')).toBeInTheDocument();
     expect(within(quilt).getByText('Median Year')).toBeInTheDocument();
 
+    // Switch to Monthly Grid
+    await user.click(screen.getByRole('tab', { name: /monthly grid/i }));
+    const monthlyGrid = screen.getByRole('table', { name: /monthly returns calendar/i });
+    expect(within(monthlyGrid).getByRole('columnheader', { name: 'Year' })).toBeInTheDocument();
+    expect(within(monthlyGrid).getByRole('columnheader', { name: 'Jan' })).toBeInTheDocument();
+    expect(within(monthlyGrid).getByRole('columnheader', { name: 'Dec' })).toBeInTheDocument();
+    expect(within(monthlyGrid).getByRole('columnheader', { name: 'YTD' })).toBeInTheDocument();
+    expect(within(monthlyGrid).getByRole('rowheader', { name: '2022' })).toBeInTheDocument();
+    expect(within(monthlyGrid).getByRole('rowheader', { name: '2023' })).toBeInTheDocument();
+    expect(within(monthlyGrid).getByRole('rowheader', { name: '2024' })).toBeInTheDocument();
+    // Active selectedKey is bt-1 ("Core Mix")
+    expect(screen.getByText('Core Mix')).toBeInTheDocument();
+    expect(screen.getByText(/· 3 yrs/i)).toBeInTheDocument();
+    // 2022 YTD for bt-1: 9400 / 10000 - 1 = -6.0% (rose tint, bold)
+    const ytd2022Cell = within(monthlyGrid).getByText('-6.0%');
+    expect(ytd2022Cell.className).toContain('font-bold');
+    expect(ytd2022Cell.className).toContain('bg-rose-500/');
+    // 2023 YTD for bt-1: 11000 / 9400 - 1 = +17.0% (emerald tint, bold)
+    const ytd2023Cell = within(monthlyGrid).getByText('+17.0%');
+    expect(ytd2023Cell.className).toContain('font-bold');
+    expect(ytd2023Cell.className).toContain('bg-emerald-500/');
+    // Positive month cell (2023-03: 10000 / 9400 - 1 = +6.4%) gets emerald tint
+    const mar2023Cell = within(monthlyGrid).getByText('+6.4%');
+    expect(mar2023Cell.className).toContain('bg-emerald-500/');
+    // Missing months render subtle em dash
+    expect(within(monthlyGrid).getAllByText('—').length).toBeGreaterThan(0);
+
     // Switch to Distribution and verify frequency toggles + summary stats
     await user.click(screen.getByRole('tab', { name: /distribution/i }));
     const summary = screen.getByRole('table', { name: /return distribution summary/i });
@@ -135,6 +162,27 @@ describe('ReturnsAnalysisCard', () => {
     await user.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     expect(document.getElementById('returns-analysis-panel')).toBeNull();
+  });
+
+  it('falls back to the first visible entry in Monthly Grid when selectedKey is hidden', async () => {
+    const user = userEvent.setup();
+    render(
+      <ReturnsAnalysisCard
+        data={makeView()}
+        hidden={{ 'bt-1': true, HID: true }}
+        selectedKey="bt-1"
+      />
+    );
+
+    await user.click(screen.getByRole('button', { name: /returns analysis/i }));
+    await user.click(screen.getByRole('tab', { name: /monthly grid/i }));
+
+    expect(screen.getByText('S&P 500')).toBeInTheDocument();
+    const monthlyGrid = screen.getByRole('table', { name: /monthly returns calendar/i });
+    // 2022 YTD for SPY: 8190 / 10000 - 1 = -18.1%
+    const spyYtd2022 = within(monthlyGrid).getByText('-18.1%');
+    expect(spyYtd2022.className).toContain('font-bold');
+    expect(spyYtd2022.className).toContain('bg-rose-500/');
   });
 
   it('shows an empty state when all series are hidden', async () => {
