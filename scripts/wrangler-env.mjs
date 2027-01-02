@@ -113,8 +113,9 @@ export function resolveKvNamespaceId({ explicitId = null, binding = 'MARKET_CACH
       if (entry?.id && isValidRealKvNamespaceId(entry.id)) {
         return entry.id;
       }
-    } catch {
+    } catch (err) {
       // Fall through to null; Wrangler will report config syntax errors directly.
+      console.warn(`Warning: could not parse ${WRANGLER_CONFIG_PATH}: ${err.message}`);
     }
   }
   return null;

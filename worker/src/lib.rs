@@ -33,6 +33,7 @@ use backtester_web::providers::{CompositePriceApi, SearchProvider};
 use backtester_web::search::{encode_query_component, normalize_search_query};
 use backtester_web::share;
 use futures_util::{Stream, StreamExt};
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use worker::{
@@ -46,7 +47,11 @@ const SPA_ROUTES: &[&str] = &[
     "/",
     "/backtest",
     "/backtest/chart",
+    "/backtest/returns",
+    "/backtest/risk",
     "/backtest/data",
+    "/backtest/tools",
+    "/backtest/planning",
     "/portfolios",
     "/strategies",
     "/price-feeds",
@@ -486,11 +491,18 @@ fn is_public_cache_control(cache_control: Option<&str>) -> bool {
     lower.contains("public") && !lower.contains("no-store") && !lower.contains("private")
 }
 
+type PendingCacheWrites = Rc<RefCell<Vec<(String, Response)>>>;
+
 /// Serves a public cacheable GET response through Cloudflare's free PoP-shared Cache API
 /// (`Cache::default()`) keyed on a validated, canonical URL. Never caches non-200 or
-/// `no-store`/`private` responses (such as degraded search responses), and fails open cleanly
-/// if the edge cache is unavailable.
-async fn serve_with_edge_cache<F, Fut>(canonical_cache_url: &str, compute: F) -> Result<Response>
+/// `no-store`/`private` responses (such as degraded search responses), queues cache writes
+/// into `pending_writes` so `fetch` executes them via `ctx.wait_until(...)` after sending the
+/// response, and fails open cleanly if the edge cache is unavailable.
+async fn serve_with_edge_cache<F, Fut>(
+    canonical_cache_url: &str,
+    pending_writes: &PendingCacheWrites,
+    compute: F,
+) -> Result<Response>
 where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<Response>>,
@@ -508,7 +520,9 @@ where
         && is_public_cache_control(cache_control.as_deref())
         && let Ok(cloned) = resp.cloned()
     {
-        let _ = edge_cache.put(canonical_cache_url, cloned).await;
+        pending_writes
+            .borrow_mut()
+            .push((canonical_cache_url.to_string(), cloned));
     }
     Ok(resp)
 }
@@ -552,10 +566,16 @@ fn handle_spa_head() -> Result<Response> {
 }
 
 #[event(fetch)]
-async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
-    let mut router = Router::new()
+async fn fetch(req: Request, env: Env, ctx: Context) -> Result<Response> {
+    let pending_cache_writes: PendingCacheWrites = Rc::new(RefCell::new(Vec::new()));
+    let mut router = Router::with_data(Rc::clone(&pending_cache_writes))
         .get("/api/health", |_req, _ctx| {
             json_ok(&serde_json::json!({ "status": "ok", "runtime": "cloudflare-workers" }))
+        })
+        .head("/api/health", |_req, _ctx| {
+            let mut resp = Response::empty()?;
+            let _ = resp.headers_mut().set("Content-Type", "application/json");
+            Ok(with_security_headers(resp))
         })
         .get_async("/api/cpi", |req, ctx| async move {
             let origin = match req.url() {
@@ -569,7 +589,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
                 }
             };
             let cache_url = format!("{origin}/api/cpi");
-            serve_with_edge_cache(&cache_url, || async move {
+            let writes = Rc::clone(&ctx.data);
+            serve_with_edge_cache(&cache_url, &writes, || async move {
                 match handle_cpi(&ctx.env).await {
                     Ok((cached, true)) => public_cached_json_ok_with_ttl(cached, 86_400),
                     Ok((cached, false)) => private_cached_json_ok(cached),
@@ -578,12 +599,13 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             })
             .await
         })
-        .get_async("/api/search", |req, _ctx| async move {
+        .get_async("/api/search", |req, ctx| async move {
             let (normalized_query, cache_url) = match parse_search_query(&req) {
                 Ok(parsed) => parsed,
                 Err(err) => return err.into_response(),
             };
-            serve_with_edge_cache(&cache_url, || async move {
+            let writes = Rc::clone(&ctx.data);
+            serve_with_edge_cache(&cache_url, &writes, || async move {
                 match handle_search(&normalized_query).await {
                     Ok(resp) if resp.cacheable => public_cached_json_ok(resp.cached),
                     Ok(resp) => private_cached_json_ok(resp.cached),
@@ -609,7 +631,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
                 Ok(parsed) => parsed,
                 Err(err) => return err.into_response(),
             };
-            serve_with_edge_cache(&cache_url, || async move {
+            let writes = Rc::clone(&ctx.data);
+            serve_with_edge_cache(&cache_url, &writes, || async move {
                 match handle_og_chart(&query, &tickers, &ctx.env).await {
                     Ok(png_bytes) => Ok(with_og_image_headers(Response::from_bytes(png_bytes)?)),
                     Err(err) => err.into_response(),
@@ -632,7 +655,14 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             .head(path, |_req, _ctx| handle_spa_head());
     }
 
-    router.run(req, env).await
+    let resp = router.run(req, env).await?;
+    let writes = std::mem::take(&mut *pending_cache_writes.borrow_mut());
+    for (cache_url, cloned) in writes {
+        ctx.wait_until(async move {
+            let _ = Cache::default().put(&cache_url, cloned).await;
+        });
+    }
+    Ok(resp)
 }
 
 #[cfg(test)]
@@ -901,5 +931,28 @@ pub(crate) mod tests {
         assert!(!is_public_cache_control(Some("private, max-age=60")));
         assert!(!is_public_cache_control(Some("public, no-store")));
         assert!(!is_public_cache_control(None));
+    }
+
+    #[test]
+    fn html_csp_and_spa_routes_stay_in_sync_with_static_config() {
+        let headers = include_str!("../../frontend/public/_headers");
+        let headers_csp = headers
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("Content-Security-Policy:"))
+            .map(str::trim)
+            .expect("_headers must define Content-Security-Policy");
+        assert_eq!(
+            HTML_CSP, headers_csp,
+            "HTML_CSP in worker/src/lib.rs must match frontend/public/_headers"
+        );
+
+        let wrangler = include_str!("../../wrangler.jsonc");
+        for &route in SPA_ROUTES {
+            let quoted = format!("\"{route}\"");
+            assert!(
+                wrangler.contains(&quoted),
+                "SPA route {route} is missing from wrangler.jsonc assets.run_worker_first"
+            );
+        }
     }
 }

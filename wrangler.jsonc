@@ -21,7 +21,11 @@
       "/",
       "/backtest",
       "/backtest/chart",
+      "/backtest/returns",
+      "/backtest/risk",
       "/backtest/data",
+      "/backtest/tools",
+      "/backtest/planning",
       "/portfolios",
       "/strategies",
       "/price-feeds"

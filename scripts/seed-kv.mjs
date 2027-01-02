@@ -5,7 +5,7 @@
  *
  * Output matches `worker/src/cache.rs` (`CloudflareKvDataStore`) exactly:
  *   - key:      `bars:<SYMBOL>`
- *   - value:    JSON array of `{ date, close, adj_close }`
+ *   - value:    JSON array of compact `[date, close, adj_close]` tuples (legacy `{ date, close, adj_close }` objects also accepted on read)
  *   - metadata: `{ symbol, name, currency, first_date, last_date, row_count, last_synced_at }`
  *
  * Usage:
