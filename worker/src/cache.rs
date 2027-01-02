@@ -1,7 +1,7 @@
 //! Cloudflare KV implementation of [`backtester_core::market_data::DataStore`].
 
 use backtester_core::error::MarketDataError;
-use backtester_core::market_data::DataStore;
+use backtester_core::market_data::{DataStore, is_fred_treasury_store_symbol};
 use backtester_core::models::{DailyBar, PriceSeries, TickerMetadata};
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -160,7 +160,9 @@ impl CloudflareKvDataStore {
     }
 
     fn edge_cache_ttl_for(symbol: &str) -> u64 {
-        if symbol.starts_with("IDX-") {
+        // Daily FRED Treasury yields (`IDX-DGS*`) refresh on a 24h cooldown, so keep them on the
+        // live 6h KV edge cache TTL rather than the 7-day static index TTL.
+        if symbol.starts_with("IDX-") && !is_fred_treasury_store_symbol(symbol) {
             KV_INDEX_EDGE_CACHE_TTL_SECS
         } else {
             KV_BARS_EDGE_CACHE_TTL_SECS
@@ -853,5 +855,29 @@ mod tests {
         block_on(store.mark_missing("BOGUS", 1_704_326_500)).unwrap();
         assert!(block_on(store.is_missing("BOGUS")).unwrap());
         assert_eq!(store.inner.missing_writes.get(), 0);
+    }
+
+    #[test]
+    fn kv_edge_cache_ttl_uses_short_ttl_for_daily_treasury_yields() {
+        assert_eq!(
+            CloudflareKvDataStore::edge_cache_ttl_for("IDX-CPIAUCSL"),
+            KV_INDEX_EDGE_CACHE_TTL_SECS
+        );
+        assert_eq!(
+            CloudflareKvDataStore::edge_cache_ttl_for("IDX-SP500TR"),
+            KV_INDEX_EDGE_CACHE_TTL_SECS
+        );
+        assert_eq!(
+            CloudflareKvDataStore::edge_cache_ttl_for("IDX-DGS10"),
+            KV_BARS_EDGE_CACHE_TTL_SECS
+        );
+        assert_eq!(
+            CloudflareKvDataStore::edge_cache_ttl_for("IDX-DGS3MO"),
+            KV_BARS_EDGE_CACHE_TTL_SECS
+        );
+        assert_eq!(
+            CloudflareKvDataStore::edge_cache_ttl_for("VTI"),
+            KV_BARS_EDGE_CACHE_TTL_SECS
+        );
     }
 }

@@ -5,7 +5,8 @@ import {
 } from '../lib/domain/priceFeed';
 import type { BacktestRequest, BacktestResponse } from '../types';
 
-export const BACKTESTER_WASM_URL = '/backtester_wasm.wasm';
+export const BACKTESTER_WASM_URL =
+  typeof __BACKTESTER_WASM_URL__ !== 'undefined' ? __BACKTESTER_WASM_URL__ : '/backtester_wasm.wasm';
 const DEFAULT_CALL_TIMEOUT_MS = 15_000;
 const OPTIMIZER_TIMEOUT_MS = 60_000;
 
