@@ -4,12 +4,21 @@
 //! daily rules.
 
 mod calendar;
+mod glidepath;
 mod rebalance;
 mod risk;
 mod tactical;
 #[cfg(test)]
 mod tests;
 mod trend;
+
+pub use glidepath::{
+    GlidepathAnchor, MAX_GLIDEPATH_ANCHORS, MIN_GLIDEPATH_ANCHORS, interpolate_glidepath_weights,
+};
+
+const fn default_monthly_trend_freq() -> TrendRebalanceFreq {
+    TrendRebalanceFreq::Monthly
+}
 
 pub use calendar::{
     ActiveRebalanceSchedule, should_trigger_cadence_rebalance, should_trigger_dca,
@@ -696,6 +705,7 @@ pub enum StrategyKind {
     DriftBandRebalance,
     TimeBasedRebalance,
     RiskParity,
+    Glidepath,
     VolatilityTargeting,
     Leverage,
     DividendReinvestment,
@@ -777,6 +787,12 @@ pub enum Strategy {
     RiskParity {
         name: String,
         vol_lookback_days: usize,
+        check_frequency: TrendRebalanceFreq,
+    },
+    Glidepath {
+        name: String,
+        anchors: Vec<GlidepathAnchor>,
+        #[serde(default = "default_monthly_trend_freq")]
         check_frequency: TrendRebalanceFreq,
     },
     VolatilityTargeting {
@@ -868,6 +884,11 @@ pub enum ActiveStrategy {
         vol_lookback_days: usize,
         check_frequency: TrendRebalanceFreq,
     },
+    Glidepath {
+        name: String,
+        anchors: Vec<(NaiveDate, Vec<f64>)>,
+        check_frequency: TrendRebalanceFreq,
+    },
     VolatilityTargeting {
         name: String,
         target_vol_pct: f64,
@@ -895,7 +916,7 @@ impl ActiveStrategy {
             Self::Dca { .. } | Self::DynamicDca { .. } | Self::OneTimeCashflow { .. } => {
                 StrategyPhase::CashFlow
             }
-            Self::RiskParity { .. } => StrategyPhase::BaseAllocation,
+            Self::RiskParity { .. } | Self::Glidepath { .. } => StrategyPhase::BaseAllocation,
             Self::TrendFollowing { .. } | Self::TacticalRule { .. } => StrategyPhase::SignalOverlay,
             Self::VolatilityTargeting { .. }
             | Self::FixedRatioLeverage { .. }
@@ -1013,6 +1034,11 @@ impl ActiveStrategy {
                 *vol_lookback_days,
                 *check_frequency,
             ),
+            Self::Glidepath {
+                name,
+                anchors,
+                check_frequency,
+            } => glidepath::apply_glidepath(account, plan, ctx, name, anchors, *check_frequency),
             Self::VolatilityTargeting {
                 name,
                 target_vol_pct,
@@ -1264,6 +1290,17 @@ pub fn partition_strategies(
                     check_frequency: *check_frequency,
                 });
             }
+            Strategy::Glidepath {
+                name,
+                anchors,
+                check_frequency,
+            } => {
+                active.push(ActiveStrategy::Glidepath {
+                    name: name.clone(),
+                    anchors: glidepath::compile_glidepath_anchors(anchors),
+                    check_frequency: *check_frequency,
+                });
+            }
             Strategy::VolatilityTargeting {
                 name,
                 target_vol_pct,
@@ -1300,6 +1337,7 @@ impl Strategy {
             Self::DriftBandRebalance { .. } => StrategyKind::DriftBandRebalance,
             Self::TimeBasedRebalance { .. } => StrategyKind::TimeBasedRebalance,
             Self::RiskParity { .. } => StrategyKind::RiskParity,
+            Self::Glidepath { .. } => StrategyKind::Glidepath,
             Self::VolatilityTargeting { .. } => StrategyKind::VolatilityTargeting,
             Self::Leverage { .. } => StrategyKind::Leverage,
             Self::DividendReinvestment { .. } => StrategyKind::DividendReinvestment,
@@ -1320,6 +1358,7 @@ impl Strategy {
             | Self::DriftBandRebalance { name, .. }
             | Self::TimeBasedRebalance { name, .. }
             | Self::RiskParity { name, .. }
+            | Self::Glidepath { name, .. }
             | Self::VolatilityTargeting { name, .. }
             | Self::Leverage { name, .. }
             | Self::DividendReinvestment { name, .. }
@@ -1337,7 +1376,7 @@ impl Strategy {
             | Self::CashflowRouting { .. }
             | Self::DividendReinvestment { .. }
             | Self::TaxDrag { .. } => StrategyPhase::CashFlow,
-            Self::RiskParity { .. } => StrategyPhase::BaseAllocation,
+            Self::RiskParity { .. } | Self::Glidepath { .. } => StrategyPhase::BaseAllocation,
             Self::TrendFollowing { .. } | Self::TacticalRule { .. } => StrategyPhase::SignalOverlay,
             Self::VolatilityTargeting { .. } | Self::Leverage { .. } => StrategyPhase::RiskScaling,
             Self::DriftBandRebalance { .. } | Self::TimeBasedRebalance { .. } => {
@@ -1654,6 +1693,19 @@ impl Strategy {
                 Ok(Self::RiskParity {
                     name: clean_name,
                     vol_lookback_days: *vol_lookback_days,
+                    check_frequency: *check_frequency,
+                })
+            }
+            Self::Glidepath {
+                name,
+                anchors,
+                check_frequency,
+            } => {
+                let clean_name = sanitize_strategy_name(name, "Glidepath");
+                let clean_anchors = glidepath::validate_glidepath_anchors(&clean_name, anchors)?;
+                Ok(Self::Glidepath {
+                    name: clean_name,
+                    anchors: clean_anchors,
                     check_frequency: *check_frequency,
                 })
             }

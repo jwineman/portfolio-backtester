@@ -18,8 +18,9 @@ use backtester_core::portfolio::{
 };
 use backtester_core::strategy::{
     BorrowRate, CashFlowDirection, CashflowRoutingMode, ComparisonOp, DcaFrequency, DividendPolicy,
-    DrawdownDcaTier, LeverageCheckFreq, LeverageMode, RebalanceCadence, RebalanceSchedule,
-    Strategy, StrategyKind, TacticalCombinator, TacticalCondition, VolTargetMode,
+    DrawdownDcaTier, GlidepathAnchor, LeverageCheckFreq, LeverageMode, RebalanceCadence,
+    RebalanceSchedule, Strategy, StrategyKind, TacticalCombinator, TacticalCondition,
+    VolTargetMode,
 };
 use backtester_core::tax::{
     DailyRealizedGains, LotMethod, RealizedGain, TaxDragSummary, TaxLotRealization,
@@ -48,6 +49,7 @@ fn render_generated_ts() -> String {
         ComparisonOp::decl(),
         TacticalCondition::decl(),
         LotMethod::decl(),
+        GlidepathAnchor::decl(),
         StrategyKind::decl(),
         Strategy::decl(),
         StrategyMeta::decl(),

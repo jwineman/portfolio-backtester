@@ -337,6 +337,17 @@ fn format_short_strategy_tag(spec: &Strategy) -> String {
         Strategy::RiskParity {
             vol_lookback_days, ..
         } => format!("RP {vol_lookback_days}d"),
+        Strategy::Glidepath { anchors, .. } => {
+            let first = anchors
+                .first()
+                .map(|a| a.date.get(..4).unwrap_or(a.date.as_str()))
+                .unwrap_or("");
+            let last = anchors
+                .last()
+                .map(|a| a.date.get(..4).unwrap_or(a.date.as_str()))
+                .unwrap_or("");
+            format!("Glide {first}→{last}")
+        }
         Strategy::TrendFollowing {
             fast_lookback_days,
             slow_lookback_days,

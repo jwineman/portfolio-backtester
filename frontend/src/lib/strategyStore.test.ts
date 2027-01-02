@@ -933,4 +933,56 @@ describe('strategyStore', () => {
     );
     expect(formatPortfolioDisplayName('Core', [dyn])).toBe('Core DD-DCA $500/mo (2x) CPI');
   });
+
+  it('validates, keys, and formats Glidepath strategies', () => {
+    const glide: Strategy = {
+      kind: 'glidepath',
+      name: 'Ignored',
+      anchors: [
+        { date: '2020-01-01', weights: [90, 10] },
+        { date: '2025-01-01', weights: [60, 40] },
+        { date: '2030-01-01', weights: [40, 60] },
+      ],
+      check_frequency: 'monthly',
+    };
+    expect(isValidStrategy(glide)).toBe(true);
+    expect(isValidStrategy({ ...glide, anchors: [glide.anchors[0]] })).toBe(false);
+    expect(
+      isValidStrategy({
+        ...glide,
+        anchors: [
+          { date: '2025-01-01', weights: [80, 20] },
+          { date: '2020-01-01', weights: [40, 60] },
+        ],
+      })
+    ).toBe(false);
+    expect(
+      isValidStrategy({
+        ...glide,
+        anchors: [
+          { date: '2020-01-01', weights: [80, 10] },
+          { date: '2025-01-01', weights: [40, 60] },
+        ],
+      })
+    ).toBe(false);
+    expect(
+      isValidStrategy({
+        ...glide,
+        anchors: [
+          { date: '2020-01-01', weights: [80, 20] },
+          { date: '2025-01-01', weights: [40, 30, 30] },
+        ],
+      })
+    ).toBe(false);
+
+    expect(strategyKey(glide)).toBe(
+      'glidepath:monthly:2020-01-01=90.00,10.00|2025-01-01=60.00,40.00|2030-01-01=40.00,60.00'
+    );
+    expect(formatStrategyName(glide)).toBe('Glidepath 2020→2030 (3 anchors)');
+    expect(formatStrategySummary(glide)).toBe(
+      'Glidepath · 2020-01-01 → 2030-01-01 · 3 anchors · monthly'
+    );
+    expect(formatShortStrategyTag(glide)).toBe('Glide 2020→2030');
+    expect(formatPortfolioDisplayName('TDF', [glide])).toBe('TDF Glide 2020→2030');
+  });
 });

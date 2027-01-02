@@ -91,7 +91,7 @@ const DEFAULT_DRIFT_BAND_LABEL = 'Drift Band';
 /** Maps a structured backend `StrategyKind` discriminant to its chart visualization mode. */
 export function strategyVisualKindFromTag(kind: StrategyKind): StrategyVisualKind {
   if (kind === 'volatility_targeting') return 'vol_targeting';
-  if (kind === 'risk_parity') return 'risk_parity';
+  if (kind === 'risk_parity' || kind === 'glidepath') return 'risk_parity';
   if (kind === 'trend_following' || kind === 'tactical_rule') return 'trend_following';
   return 'discrete';
 }
@@ -112,7 +112,7 @@ export function classifyStrategyVisualKind(
   }
   const trimmed = strategyName.trim();
   if (/^vol(?:atility)?\s*target/i.test(trimmed)) return 'vol_targeting';
-  if (/^risk\s*parity/i.test(trimmed)) return 'risk_parity';
+  if (/^risk\s*parity/i.test(trimmed) || /^glidepath/i.test(trimmed)) return 'risk_parity';
   if (/^(?:dual\s*)?trend\b/i.test(trimmed)) return 'trend_following';
   return 'discrete';
 }

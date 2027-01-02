@@ -240,8 +240,13 @@ export function PortfolioOptimizerCard({
     };
   }, []);
 
-  const hasRiskParityOverlay = useMemo(
-    () => Boolean(activePortfolio?.strategies?.some((s) => s.kind === 'risk_parity')),
+  const hasDynamicBaseWeights = useMemo(
+    () =>
+      Boolean(
+        activePortfolio?.strategies?.some(
+          (s) => s.kind === 'risk_parity' || s.kind === 'glidepath'
+        )
+      ),
     [activePortfolio]
   );
 
@@ -567,13 +572,14 @@ export function PortfolioOptimizerCard({
                 </div>
               </div>
 
-              {hasRiskParityOverlay && includeOverlays && (
+              {hasDynamicBaseWeights && includeOverlays && (
                 <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
                   <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   <span>
-                    This portfolio includes a <strong>Risk Parity</strong> overlay, which overrides
-                    static target weights dynamically. Turn off{' '}
-                    <strong>Active strategy overlays</strong> to optimize bare sleeve weights.
+                    This portfolio includes a <strong>Risk Parity</strong> or{' '}
+                    <strong>Glidepath</strong> overlay, which overrides static target weights
+                    dynamically. Turn off <strong>Active strategy overlays</strong> to optimize bare
+                    sleeve weights.
                   </span>
                 </div>
               )}

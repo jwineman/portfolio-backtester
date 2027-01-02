@@ -408,6 +408,36 @@ export function isValidStrategy(raw: unknown): raw is Strategy {
     );
   }
 
+  if (c.kind === 'glidepath') {
+    if (!Array.isArray(c.anchors) || c.anchors.length < 2 || c.anchors.length > 6) {
+      return false;
+    }
+    const freq = c.check_frequency ?? 'monthly';
+    if (typeof freq !== 'string' || !VALID_TREND_FREQS.has(freq as TrendRebalanceFreq)) {
+      return false;
+    }
+    let expectedLen = -1;
+    let prevDate = '';
+    for (const rawAnchor of c.anchors) {
+      if (!rawAnchor || typeof rawAnchor !== 'object') return false;
+      const a = rawAnchor as Record<string, unknown>;
+      if (typeof a.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(a.date.trim())) return false;
+      const dt = a.date.trim();
+      if (prevDate && dt <= prevDate) return false;
+      prevDate = dt;
+      if (!Array.isArray(a.weights) || a.weights.length < 2 || a.weights.length > 20) return false;
+      if (expectedLen === -1) expectedLen = a.weights.length;
+      if (a.weights.length !== expectedLen) return false;
+      let sum = 0;
+      for (const w of a.weights) {
+        if (typeof w !== 'number' || !Number.isFinite(w) || w < 0) return false;
+        sum += w;
+      }
+      if (Math.abs(sum - 100) > 0.05) return false;
+    }
+    return true;
+  }
+
   if (c.kind === 'volatility_targeting') {
     return (
       typeof c.target_vol_pct === 'number' &&
@@ -470,6 +500,10 @@ export function strategyKey(strategy: Strategy): string {
         : `time_based_rebalance:interval:${norm.schedule.start_date}:${norm.schedule.interval_days}`;
     case 'risk_parity':
       return `risk_parity:${norm.vol_lookback_days}:${norm.check_frequency}`;
+    case 'glidepath':
+      return `glidepath:${norm.check_frequency ?? 'monthly'}:${norm.anchors
+        .map((a) => `${a.date}=${a.weights.map((w) => w.toFixed(2)).join(',')}`)
+        .join('|')}`;
     case 'trend_following':
       return `trend_following:${norm.fast_lookback_days}:${norm.slow_lookback_days}:${norm.check_frequency}:${norm.cash_ticker ?? ''}`;
     case 'tactical_rule': {
@@ -583,6 +617,13 @@ export function formatStrategyName(strategy: Strategy): string {
         : `Rebalance Every ${strategy.schedule.interval_days}d`;
     case 'risk_parity':
       return `Risk Parity ${strategy.vol_lookback_days}d ${capitalizeWord(strategy.check_frequency)}`;
+    case 'glidepath': {
+      const first = strategy.anchors[0];
+      const last = strategy.anchors[strategy.anchors.length - 1];
+      const startYr = first ? first.date.slice(0, 4) : '';
+      const endYr = last ? last.date.slice(0, 4) : '';
+      return `Glidepath ${startYr}→${endYr} (${strategy.anchors.length} anchors)`;
+    }
     case 'trend_following': {
       const cash = strategy.cash_ticker ? normalizeTickerSymbol(strategy.cash_ticker) : '';
       const dest = cash ? ` → ${formatTickerDisplay(cash)}` : '';
@@ -706,6 +747,21 @@ export function normalizeStrategy(strategy: Strategy): Strategy {
               start_date: schedule.start_date.trim(),
               interval_days: schedule.interval_days,
             },
+    };
+    return {
+      ...cleaned,
+      name: formatStrategyName(cleaned).slice(0, 48),
+    };
+  }
+  if (strategy.kind === 'glidepath') {
+    const cleaned: Strategy = {
+      kind: 'glidepath',
+      name: '',
+      anchors: strategy.anchors.map((a) => ({
+        date: a.date.trim(),
+        weights: a.weights.map((w) => Number(w.toFixed(4))),
+      })),
+      check_frequency: strategy.check_frequency ?? 'monthly',
     };
     return {
       ...cleaned,
@@ -908,6 +964,13 @@ export function formatStrategySummary(strategy: Strategy): string {
     }
     case 'risk_parity':
       return `Risk Parity · ${strategy.vol_lookback_days}d vol · ${strategy.check_frequency}`;
+    case 'glidepath': {
+      const first = strategy.anchors[0];
+      const last = strategy.anchors[strategy.anchors.length - 1];
+      const range = first && last ? `${first.date} → ${last.date}` : '';
+      const freq = strategy.check_frequency ?? 'monthly';
+      return `Glidepath · ${range} · ${strategy.anchors.length} anchors · ${freq}`;
+    }
     case 'volatility_targeting': {
       const modeLabel =
         strategy.target_mode === 'breadth_scaled' ? ' · breadth-scaled' : ' · fixed';
@@ -986,6 +1049,7 @@ export function strategyPhaseRank(strategy: Strategy): number {
     case 'tax_drag':
       return 0;
     case 'risk_parity':
+    case 'glidepath':
       return 1;
     case 'trend_following':
     case 'tactical_rule':
@@ -1052,6 +1116,11 @@ export function formatShortStrategyTag(strategy: Strategy): string {
         : `${strategy.schedule.interval_days}d rebalance`;
     case 'risk_parity':
       return `RP ${strategy.vol_lookback_days}d`;
+    case 'glidepath': {
+      const first = strategy.anchors[0];
+      const last = strategy.anchors[strategy.anchors.length - 1];
+      return `Glide ${first ? first.date.slice(0, 4) : ''}→${last ? last.date.slice(0, 4) : ''}`;
+    }
     case 'trend_following': {
       const dest = strategy.cash_ticker ? `→${strategy.cash_ticker}` : '';
       return `Trend ${strategy.fast_lookback_days}/${strategy.slow_lookback_days}${dest}`;

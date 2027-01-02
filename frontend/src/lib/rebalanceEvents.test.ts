@@ -97,6 +97,7 @@ describe('rebalanceEvents helpers', () => {
   it('classifies continuous, trend, and discrete strategies cleanly for chart visualization', () => {
     expect(classifyStrategyVisualKind('Vol Target 15% 63d 2x Weekly Breadth')).toBe('vol_targeting');
     expect(classifyStrategyVisualKind('Risk Parity 63d Weekly')).toBe('risk_parity');
+    expect(classifyStrategyVisualKind('Glidepath 2020→2030 Monthly')).toBe('risk_parity');
     expect(classifyStrategyVisualKind('Trend 21/126d Weekly')).toBe('trend_following');
     expect(classifyStrategyVisualKind('Drift Band ±3%')).toBe('discrete');
     expect(classifyStrategyVisualKind(null)).toBe('discrete');
@@ -106,6 +107,7 @@ describe('rebalanceEvents helpers', () => {
       { name: 'My Custom Momentum Filter', kind: 'trend_following' as const },
       { name: 'Steady Risk Scaling', kind: 'volatility_targeting' as const },
       { name: 'Equal Risk Weights', kind: 'risk_parity' as const },
+      { name: 'Retirement Path', kind: 'glidepath' as const },
       { name: 'Custom Band', kind: 'drift_band_rebalance' as const },
     ];
     expect(classifyStrategyVisualKind('My Custom Momentum Filter', customMeta)).toBe(
@@ -113,6 +115,7 @@ describe('rebalanceEvents helpers', () => {
     );
     expect(classifyStrategyVisualKind('Steady Risk Scaling', customMeta)).toBe('vol_targeting');
     expect(classifyStrategyVisualKind('Equal Risk Weights', customMeta)).toBe('risk_parity');
+    expect(classifyStrategyVisualKind('Retirement Path', customMeta)).toBe('risk_parity');
     expect(classifyStrategyVisualKind('Custom Band', customMeta)).toBe('discrete');
   });
 
