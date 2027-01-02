@@ -388,6 +388,7 @@ impl Portfolio {
 
         let mut normalized_strategies = Vec::with_capacity(self.strategies.len());
         let mut has_risk_parity = false;
+        let mut has_glidepath = false;
         let mut has_vol_targeting = false;
         let mut has_tactical_rule = false;
         let mut has_dividend_reinvestment = false;
@@ -412,8 +413,39 @@ impl Portfolio {
                             "Portfolio '{name}' may attach at most one risk parity strategy."
                         )));
                     }
+                    if has_glidepath {
+                        return Err(BacktestError::Validation(format!(
+                            "Portfolio '{name}' cannot combine Glidepath and Risk Parity on the same node."
+                        )));
+                    }
                     has_risk_parity = true;
                     *total_vol_strategies = total_vol_strategies.saturating_add(1);
+                }
+                Strategy::Glidepath {
+                    name: gp_name,
+                    anchors,
+                    ..
+                } => {
+                    if has_glidepath {
+                        return Err(BacktestError::Validation(format!(
+                            "Portfolio '{name}' may attach at most one glidepath strategy."
+                        )));
+                    }
+                    if has_risk_parity {
+                        return Err(BacktestError::Validation(format!(
+                            "Portfolio '{name}' cannot combine Glidepath and Risk Parity on the same node."
+                        )));
+                    }
+                    if let Some(first) = anchors.first()
+                        && first.weights.len() != self.slices.len()
+                    {
+                        return Err(BacktestError::Validation(format!(
+                            "Strategy '{gp_name}': glidepath anchors define {} weights, but portfolio '{name}' has {} slices.",
+                            first.weights.len(),
+                            self.slices.len()
+                        )));
+                    }
+                    has_glidepath = true;
                 }
                 Strategy::VolatilityTargeting { .. } => {
                     if has_vol_targeting {
@@ -692,6 +724,7 @@ impl Portfolio {
             matches!(
                 s,
                 Strategy::RiskParity { .. }
+                    | Strategy::Glidepath { .. }
                     | Strategy::VolatilityTargeting { .. }
                     | Strategy::Leverage { .. }
                     | Strategy::TrendFollowing { .. }

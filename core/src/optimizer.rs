@@ -652,7 +652,7 @@ pub fn run_portfolio_optimizer(
     let has_risk_parity_overlay = validated_full
         .strategies
         .iter()
-        .any(|s| matches!(s, Strategy::RiskParity { .. }));
+        .any(|s| matches!(s, Strategy::RiskParity { .. } | Strategy::Glidepath { .. }));
 
     let (template, effective_overlays_included, rebalance_label) = if req.include_overlays {
         let label = active_rebalance_label(&validated_full);

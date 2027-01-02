@@ -12,6 +12,7 @@ import { CashflowRoutingForm } from './strategy-forms/CashflowRoutingForm';
 import { DcaForm } from './strategy-forms/DcaForm';
 import { DividendForm } from './strategy-forms/DividendForm';
 import { DynamicDcaForm } from './strategy-forms/DynamicDcaForm';
+import { GlidepathForm } from './strategy-forms/GlidepathForm';
 import { LeverageForm } from './strategy-forms/LeverageForm';
 import { OneTimeCashflowForm } from './strategy-forms/OneTimeCashflowForm';
 import { RebalanceForm } from './strategy-forms/RebalanceForm';
@@ -32,6 +33,7 @@ interface StrategyEditorProps {
 type StrategyCategory =
   | 'rebalance'
   | 'risk_parity'
+  | 'glidepath'
   | 'trend_following'
   | 'tactical_rule'
   | 'volatility_targeting'
@@ -46,6 +48,7 @@ type StrategyCategory =
 const STRATEGY_CATEGORIES: ReadonlyArray<{ value: StrategyCategory; label: string }> = [
   { value: 'rebalance', label: 'Rebalance' },
   { value: 'risk_parity', label: 'Risk Parity' },
+  { value: 'glidepath', label: 'Glidepath' },
   { value: 'trend_following', label: 'Trend Following' },
   { value: 'tactical_rule', label: 'Tactical Rule' },
   { value: 'volatility_targeting', label: 'Volatility Targeting' },
@@ -61,6 +64,7 @@ const STRATEGY_CATEGORIES: ReadonlyArray<{ value: StrategyCategory; label: strin
 const STRATEGY_FORM_REGISTRY: Readonly<Record<StrategyCategory, ComponentType<StrategySubFormProps>>> = {
   rebalance: RebalanceForm,
   risk_parity: RiskParityForm,
+  glidepath: GlidepathForm,
   trend_following: TrendFollowingForm,
   tactical_rule: TacticalRuleForm,
   volatility_targeting: VolTargetForm,
